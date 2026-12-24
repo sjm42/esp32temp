@@ -1,21 +1,26 @@
-use std::time::{Duration, Instant};
+//! The receive loop, and a console on the USB port.
 
-use esp_idf_hal::{
-    delay::Ets,
-    gpio::{PinDriver, Pull},
-    peripherals::Peripherals,
-    spi::{SpiDeviceDriver, SpiDriver, SpiDriverConfig, config},
-    units::Hertz,
+use std::{
+    sync::Arc,
+    thread::sleep,
+    time::{Duration, Instant},
 };
-use esp32auriol::decoder::{Burst, BurstDecoder, Deglitch, RawBurst, Reading, Span};
+
+use esp_idf_hal::delay::Ets;
+use esp32auriol::{
+    decoder::{Burst, BurstDecoder, Deglitch, RawBurst, Span},
+    registry::Reception,
+    settings::MAX_JSON,
+};
 use log::{info, warn};
 
-use crate::{
+use super::{
+    app::{App, uptime_s, utc},
     edges::Edges,
     radio::{CENTER_HZ, Radio},
 };
 
-const HELP: &str = "keys: s scan, r raw bursts, u unfiltered raw, d decode, ? status";
+const HELP: &str = "keys: s scan, r raw bursts, u unfiltered raw, d decode, ? status, or settings as one line of JSON";
 
 const SCAN_FIRST_HZ: u32 = 433_050_000;
 const SCAN_LAST_HZ: u32 = 434_790_000;
@@ -37,40 +42,8 @@ enum Mode {
     Decode,
 }
 
-pub fn run() -> anyhow::Result<()> {
-    let peripherals = Peripherals::take()?;
-    let pins = peripherals.pins;
-    // Same wiring as esp32multical21. GDO2 is not connected.
-    let (sck, mosi, miso, cs, gdo0) = (pins.gpio4, pins.gpio6, pins.gpio5, pins.gpio7, pins.gpio10);
-    let driver = SpiDriver::new(peripherals.spi2, sck, mosi, Some(miso), &SpiDriverConfig::new())?;
-    let spi = SpiDeviceDriver::new(&driver, Some(cs), &config::Config::new().baudrate(Hertz(4_000_000)))?;
-
-    info!("esp32auriol {}", env!("CARGO_PKG_VERSION"));
-    let radio = Radio::new(spi)?;
-    let edges = Edges::new(PinDriver::input(gdo0.degrade_input(), Pull::Floating)?)?;
-    let mut snooper = Snooper {
-        radio,
-        edges,
-        mode: Mode::Decode,
-        deglitch: Deglitch::default(),
-        decoder: BurstDecoder::default(),
-        raw: RawBurst::default(),
-        peak_dbm: i16::MIN,
-        status_peak_dbm: i16::MIN,
-        last_edge: Instant::now(),
-        window: Instant::now(),
-        printed: 0,
-        last_burst: None,
-        key: None,
-    };
-    println!("{HELP}");
-    tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()?
-        .block_on(snooper.run())
-}
-
-struct Snooper<'a> {
+pub struct Snooper<'a> {
+    app: Arc<App>,
     radio: Radio<'a>,
     edges: Edges<'a>,
     mode: Mode,
@@ -86,29 +59,39 @@ struct Snooper<'a> {
     window: Instant,
     printed: usize,
     last_burst: Option<Instant>,
-    /// A key that ended a scan and is still to be handled.
-    key: Option<u8>,
+    /// A line of settings being typed.
+    line: Vec<u8>,
 }
 
-impl Snooper<'_> {
-    async fn run(&mut self) -> anyhow::Result<()> {
+impl<'a> Snooper<'a> {
+    pub fn new(app: Arc<App>, radio: Radio<'a>, edges: Edges<'a>) -> Self {
+        Self {
+            app,
+            radio,
+            edges,
+            mode: Mode::Decode,
+            deglitch: Deglitch::default(),
+            decoder: BurstDecoder::default(),
+            raw: RawBurst::default(),
+            peak_dbm: i16::MIN,
+            status_peak_dbm: i16::MIN,
+            last_edge: Instant::now(),
+            window: Instant::now(),
+            printed: 0,
+            last_burst: None,
+            line: Vec::new(),
+        }
+    }
+
+    pub fn run(&mut self) -> anyhow::Result<()> {
+        println!("{HELP}");
         self.enter(Mode::Decode)?;
         let mut last_status = Instant::now();
         let mut last_edges = Edges::counts().0;
         loop {
-            if let Some(key) = self.key.take().or_else(read_key) {
-                match key {
-                    b's' => self.enter(Mode::Scan)?,
-                    b'r' => self.enter(Mode::Raw)?,
-                    b'u' => self.enter(Mode::Unfiltered)?,
-                    b'd' => self.enter(Mode::Decode)?,
-                    b'?' => println!("mode {:?}. {HELP}", self.mode),
-                    b'\r' | b'\n' => {}
-                    _ => println!("{HELP}"),
-                }
-            }
+            self.console()?;
             if self.mode == Mode::Scan {
-                self.scan().await?;
+                self.scan()?;
                 continue;
             }
             self.receive()?;
@@ -122,8 +105,38 @@ impl Snooper<'_> {
                 );
                 (last_status, last_edges) = (Instant::now(), edges);
             }
-            tokio::time::sleep(Duration::from_millis(2)).await;
+            sleep(Duration::from_millis(2));
         }
+    }
+
+    /// Handles what was typed. Returns whether there was anything.
+    fn console(&mut self) -> anyhow::Result<bool> {
+        let mut any = false;
+        while let Some(key) = read_key() {
+            any = true;
+            // Whoever holds the USB cable can replace the firmware anyway, so settings need no token here.
+            if key == b'{' || !self.line.is_empty() {
+                if key != b'\n' && self.line.len() < MAX_JSON {
+                    self.line.push(key);
+                    continue;
+                }
+                match self.app.change_settings(&std::mem::take(&mut self.line)) {
+                    Ok(effect) => info!("Settings stored{}", if effect.restart { ", restarting" } else { "" }),
+                    Err(e) => warn!("Settings not changed: {e}"),
+                }
+                continue;
+            }
+            match key {
+                b's' => self.enter(Mode::Scan)?,
+                b'r' => self.enter(Mode::Raw)?,
+                b'u' => self.enter(Mode::Unfiltered)?,
+                b'd' => self.enter(Mode::Decode)?,
+                b'?' => println!("mode {:?}. {HELP}", self.mode),
+                b'\r' | b'\n' => {}
+                _ => println!("{HELP}"),
+            }
+        }
+        Ok(any)
     }
 
     fn enter(&mut self, mode: Mode) -> anyhow::Result<()> {
@@ -180,19 +193,24 @@ impl Snooper<'_> {
     fn print_burst(&mut self, burst: &Burst) {
         let Some((bits, repeats)) = burst.best() else { return };
         let peak = std::mem::replace(&mut self.peak_dbm, i16::MIN);
-        let result = Reading::accept(bits, repeats);
         // Noise now and then looks like one short packet. It is only worth a line in raw mode.
-        if repeats < 2 && result.is_err() && self.mode == Mode::Decode {
+        if repeats < 2 && !matches!(bits.len, 36 | 37) && self.mode == Mode::Decode {
             return;
         }
-        let since = self
-            .last_burst
-            .replace(Instant::now())
-            .map(|t| t.elapsed().as_secs_f32());
+        let reception = Reception {
+            at_s: uptime_s(),
+            utc: utc(),
+            bits,
+            repeats,
+            copies: burst.packets.len(),
+            dbm: peak,
+        };
+        let result = self.app.with_registry(|registry, _| registry.record(reception));
+        let now = Instant::now();
+        let gap = self.last_burst.replace(now).map_or(0.0, |t| (now - t).as_secs_f32());
         info!(
-            "burst: {repeats}/{} packets match, {bits}, peak {peak} dBm, {:.1} s after the previous",
-            burst.packets.len(),
-            since.unwrap_or(0.0)
+            "burst: {repeats}/{} packets match, {bits}, peak {peak} dBm, {gap:.1} s after the previous",
+            burst.packets.len()
         );
         match result {
             Ok(reading) => info!("ACCEPTED {reading}"),
@@ -231,7 +249,7 @@ impl Snooper<'_> {
     }
 
     /// Sweeps the band until the next report, then prints the peaks of that period.
-    async fn scan(&mut self) -> anyhow::Result<()> {
+    fn scan(&mut self) -> anyhow::Result<()> {
         let mut peaks = [i16::MIN; SCAN_STEPS];
         let started = Instant::now();
         let mut sweeps = 0;
@@ -245,10 +263,9 @@ impl Snooper<'_> {
                 }
             }
             sweeps += 1;
-            // Gives the idle task time and lets a key end the scan at once.
-            tokio::time::sleep(Duration::from_millis(1)).await;
-            self.key = read_key();
-            if self.key.is_some() {
+            // Gives other tasks time and lets a key end the scan at once.
+            sleep(Duration::from_millis(1));
+            if self.console()? {
                 return Ok(());
             }
         }

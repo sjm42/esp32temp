@@ -10,8 +10,9 @@ use esp_idf_hal::{
 };
 
 const XTAL_HZ: u64 = 26_000_000;
-/// Nominally 433.92 MHz, but a scan shows the sensor 130 kHz higher, outside the 203 kHz filter around nominal.
-pub const CENTER_HZ: u32 = 434_050_000;
+/// The sensor's carrier drifts with temperature: about 434.05 MHz at 24 C and 433.92 MHz in a freezer. The 325 kHz filter
+/// around this frequency covers both.
+pub const CENTER_HZ: u32 = 433_950_000;
 
 const MARC_IDLE: u8 = 0x01;
 const MARC_RX: u8 = 0x0D;
@@ -19,15 +20,15 @@ const MARC_RX: u8 = 0x0D;
 const PROFILE: &[(Config, u8)] = &[
     (Config::IOCFG2, 0x2E),   // not connected: high impedance
     (Config::IOCFG0, 0x0D),   // asynchronous serial data
-    (Config::FIFOTHR, 0x47),  // ADC retention, needed below 325 kHz bandwidth
+    (Config::FIFOTHR, 0x47),  // ADC retention, for bandwidths up to 325 kHz
     (Config::PKTCTRL1, 0x00), // no address check
     (Config::PKTCTRL0, 0x32), // asynchronous serial mode, infinite length
-    (Config::FSCTRL1, 0x06),  // IF 152 kHz
+    (Config::FSCTRL1, 0x08),  // IF 203 kHz, above half the filter bandwidth
     (Config::FSCTRL0, 0x00),
     (Config::FREQ2, 0x10), // 433.92 MHz, replaced by `receive`
     (Config::FREQ1, 0xB0),
     (Config::FREQ0, 0x71),
-    (Config::MDMCFG4, 0x87), // 203 kHz bandwidth, 4.8 kBaud: about 2.4 symbols per 500 us pulse
+    (Config::MDMCFG4, 0x57), // 325 kHz bandwidth, 4.8 kBaud: about 2.4 symbols per 500 us pulse
     (Config::MDMCFG3, 0x83),
     (Config::MDMCFG2, 0x30), // ASK/OOK, no sync word
     (Config::MDMCFG1, 0x22),

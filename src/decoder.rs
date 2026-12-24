@@ -60,17 +60,19 @@ impl Bits {
         self.value = self.value << 1 | u128::from(bit);
         self.len += 1;
     }
+
+    pub fn hex(&self) -> String {
+        format!("{:0width$X}", self.value, width = self.len.div_ceil(4) as usize)
+    }
+
+    pub fn binary(&self) -> String {
+        format!("{:0width$b}", self.value, width = self.len as usize)
+    }
 }
 
 impl fmt::Display for Bits {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let digits = self.len.div_ceil(4) as usize;
-        let width = self.len as usize;
-        write!(
-            f,
-            "{} bits 0x{:0digits$X} {:0width$b}",
-            self.len, self.value, self.value
-        )
+        write!(f, "{} bits 0x{} {}", self.len, self.hex(), self.binary())
     }
 }
 

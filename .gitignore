@@ -25,3 +25,6 @@ rustc-ice-*.txt
 
 # ESP-IDF checkout and tools fetched by embuild
 .embuild
+
+# Written by make_ota_image
+images

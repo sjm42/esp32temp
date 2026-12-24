@@ -1,6 +1,6 @@
 [package]
 name = "esp32auriol"
-version = "0.1.0"
+version = "0.2.0"
 authors = ["Sami J. Mäkinen <sjm@iki.fi>"]
 edition = "2024"
 publish = false
@@ -11,26 +11,43 @@ expect_used = "deny"
 unwrap_used = "deny"
 panic = "deny"
 
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+
 # Everything that needs the chip is target specific, so the decoder builds and tests on the host.
 [target.'cfg(target_os = "espidf")'.dependencies]
 anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 cc1101 = { version = "0.1", features = ["std"] }
 esp-idf-hal = "0.48"
 esp-idf-svc = "0.54"
 esp-idf-sys = { version = "0.39", features = ["binstart"] }
-# 0.2.192 lacks `flock` for this target, which esp-idf-sys 0.39 checks for.
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["service", "tokio"] }
+# Held back: 0.2.192 has no `flock` for ESP-IDF, which esp-idf-sys 0.39.0 checks for. The release after that drops the
+# check (https://github.com/esp-rs/esp-idf/issues/673). Everything else follows the latest release.
 libc = "=0.2.191"
 log = "0.4"
-tokio = { version = "1", features = ["rt", "time"] }
+tokio = { version = "1", features = ["rt", "net", "time", "io-util", "sync"] }
 
 [build-dependencies]
 embuild = "0.33"
+flate2 = "1"
 
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 lto = "fat"
 codegen-units = 1
 
 [profile.dev]
 debug = true
 opt-level = 2
+
+[package.metadata.esp-idf-sys]
+extra_components = [
+    { remote_component = { name = "espressif/mdns", version = "1" } },
+    { remote_component = { name = "espressif/mqtt", version = "1" } },
+]

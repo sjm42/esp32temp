@@ -1,3 +1,59 @@
-//! Hardware-independent parts of the snooper. Host tests: `./test`.
+//! Hardware-independent parts of the receiver. Host tests: `./test`.
 
 pub mod decoder;
+pub mod esphome;
+pub mod publish;
+pub mod registry;
+pub mod settings;
+
+/// Whether an update from version `current` to `candidate` is not a downgrade.
+pub fn update_allowed(current: &str, candidate: &str) -> bool {
+    let parse = |s: &str| -> Option<[u32; 3]> {
+        let mut fields = s.split('.').map(|f| f.parse().ok());
+        let version = [fields.next()??, fields.next()??, fields.next()??];
+        fields.next().is_none().then_some(version)
+    };
+    parse(current)
+        .zip(parse(candidate))
+        .is_some_and(|(old, new)| new >= old)
+}
+
+/// RFC 3339 form of a Unix time.
+pub fn rfc3339(unix: u64) -> String {
+    let (days, s) = (unix / 86_400, unix % 86_400);
+    // Days to civil date, after Howard Hinnant. Eras are 400 years, starting on 1 March 0000.
+    let z = days + 719_468;
+    let (era, doe) = (z / 146_097, z % 146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + u64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        s / 3600,
+        s / 60 % 60,
+        s % 60
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_only_go_up() {
+        assert!(update_allowed("0.2.0", "0.2.0") && update_allowed("0.2.9", "0.10.0"));
+        for bad in ["0.1.9", "0.2", "0.2.0.1", "x.2.0", ""] {
+            assert!(!update_allowed("0.2.0", bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn formats_utc() {
+        assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
+        assert_eq!(rfc3339(1_709_210_096), "2024-02-29T12:34:56Z");
+        assert_eq!(rfc3339(1_798_156_799), "2026-12-24T23:59:59Z");
+    }
+}

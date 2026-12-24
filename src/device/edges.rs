@@ -12,7 +12,8 @@ use esp_idf_hal::gpio::{Input, PinDriver};
 use esp_idf_sys::{self as sys, esp};
 use esp32auriol::decoder::Span;
 
-const SIZE: usize = 4096;
+/// Noise makes some 800 edges per second, so this covers more than 2 s.
+const SIZE: usize = 2048;
 /// Each entry is the time in us, with the level after the edge in the top bit.
 static RING: [AtomicU32; SIZE] = [const { AtomicU32::new(0) }; SIZE];
 /// Total entries written and read. Only the interrupt writes HEAD and only `Edges` writes TAIL.
