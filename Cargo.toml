@@ -1,0 +1,36 @@
+[package]
+name = "esp32auriol"
+version = "0.1.0"
+authors = ["Sami J. Mäkinen <sjm@iki.fi>"]
+edition = "2024"
+publish = false
+license = "MIT"
+
+[lints.clippy]
+expect_used = "deny"
+unwrap_used = "deny"
+panic = "deny"
+
+# Everything that needs the chip is target specific, so the decoder builds and tests on the host.
+[target.'cfg(target_os = "espidf")'.dependencies]
+anyhow = "1"
+cc1101 = { version = "0.1", features = ["std"] }
+esp-idf-hal = "0.48"
+esp-idf-svc = "0.54"
+esp-idf-sys = { version = "0.39", features = ["binstart"] }
+# 0.2.192 lacks `flock` for this target, which esp-idf-sys 0.39 checks for.
+libc = "=0.2.191"
+log = "0.4"
+tokio = { version = "1", features = ["rt", "time"] }
+
+[build-dependencies]
+embuild = "0.33"
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+
+[profile.dev]
+debug = true
+opt-level = 2

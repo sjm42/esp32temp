@@ -1,0 +1,15 @@
+[build]
+target = "riscv32imc-esp-espidf"
+
+[target.riscv32imc-esp-espidf]
+linker = "ldproxy"
+# ESP-IDF 6 uses picolibc; `espidf_picolibc` gives `libc` and `std` its `O_*` flag values.
+rustflags = ["--cfg", "espidf_time64", "--cfg", "espidf_picolibc", "--cfg", "mio_unsupported_force_poll_poll"]
+
+[unstable]
+build-std = ["std", "panic_abort"]
+
+[env]
+CRATE_CC_NO_DEFAULTS = "1"
+MCU = "esp32c3"
+ESP_IDF_VERSION = "v6.1.1"
