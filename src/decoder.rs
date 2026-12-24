@@ -367,6 +367,14 @@ mod tests {
         assert_eq!(parse(0x1174207E46), (0x8B, 3, 259, 35));
     }
 
+    /// Two consecutive transmissions from a freezer.
+    #[test]
+    fn parses_captures_around_zero() {
+        let temp = |value| Reading::parse(Bits { value, len: 37 }).unwrap().temp_x10;
+        assert_eq!(temp(0x1170003E46), 1);
+        assert_eq!(temp(0x1171FEBE46), -11);
+    }
+
     #[test]
     fn decodes_ten_repeats_from_spans() {
         let bursts = decode(&transmit(VECTOR, 10));

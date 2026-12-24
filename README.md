@@ -46,7 +46,8 @@ Send a single key over the USB serial port. The firmware starts in decode mode.
 | `?` | Show the mode and the keys                                                    |
 
 Every 30 s a status line shows the edge rate, lost edges and peak RSSI. With no transmission, a peak near -78 dBm and
-some 750 edges/s of noise are normal here.
+some 750 edges/s of noise are normal at a desk. Keep the antenna away from other electronics: moving the receiver lowered
+that peak to -84 dBm or less, and weak packets (-73 dBm) then arrived nearly undamaged.
 
 ## Protocol
 
@@ -57,7 +58,7 @@ off is not known. With the 203 kHz filter the receiver has to be tuned to it: at
 frequency is `CENTER_HZ` in `src/radio.rs`; use scan mode to find it for other hardware.
 
 Bits are sent as a pulse of about 500 us followed by a gap: 1000 us is 0, 2000 us is 1, and 4000 us ends the packet.
-Each transmission repeats the packet; 11 complete copies are received.
+Each transmission repeats the packet at least 12 times. Usually 11 copies arrive, because the first one is often damaged.
 
 | Bits | Field             | Observed                                                              |
 |------|-------------------|-----------------------------------------------------------------------|
@@ -65,12 +66,12 @@ Each transmission repeats the packet; 11 complete copies are received.
 | 1    | Battery OK        | Always 1. A low battery has not been seen                             |
 | 1    | Transmit button?  | Always 0. No button found on the sensor                               |
 | 2    | Channel - 1       | Matches all three switch positions                                    |
-| 12   | Temperature x 10  | Matches the display. Signed by assumption: not yet seen below zero    |
+| 12   | Temperature x 10  | Matches the display. Two's complement: fell from 0.1 to -1.1 in a freezer |
 | 4    | Constant          | 1111                                                                  |
 | 8    | Humidity in %     | Matches the display                                                   |
 | 1    | Unknown           | Always 0. Not a parity bit: it stays 0 when a single other bit changes |
 
-The interval depends on the channel: 57 s on 1, 67 s on 2 and 79 s on 3 (measured once).
+The interval depends on the channel: 57 s on 1, 67 s on 2 and 79 s on 3.
 
 A reading is accepted if at least 3 packets of a burst are identical, the constant is 1111 and the humidity is at most
 100 %. Packets of 36 and 37 bits are parsed; other lengths are printed as rejected.
