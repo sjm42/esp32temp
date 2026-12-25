@@ -33,3 +33,4 @@ rustc-ice-*.txt
 /env.sh
 /*.bin
 /tests/host/target
+*.token

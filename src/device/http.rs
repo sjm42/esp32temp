@@ -2,7 +2,10 @@
 
 use std::{
     net::{Ipv4Addr, SocketAddr},
-    sync::{Arc, atomic::Ordering::Relaxed},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering::Relaxed},
+    },
     time::Duration,
 };
 
@@ -27,7 +30,8 @@ use log::{info, warn};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
-    net::TcpListener,
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
     sync::Semaphore,
     time::{sleep, timeout},
 };
@@ -35,7 +39,7 @@ use tokio::{
 use super::{
     app::{App, uptime_s, utc},
     board::MODEL,
-    esphome, update,
+    esphome, logging, update,
 };
 
 const MAX_CONNECTIONS: usize = 3;
@@ -43,6 +47,12 @@ const MAX_CONNECTIONS: usize = 3;
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(240);
 /// A request is served only while there is a free block of this size. A failed allocation would restart the device.
 const MEMORY_RESERVE: usize = 20 * 1024;
+const LOG_READERS: u32 = 3;
+const LOG_REQUEST: &[u8] = b"GET /api/v1/log HTTP/1.1\r\n";
+const LOG_RESPONSE: &[u8] =
+    b"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n\
+    Connection: close\r\nTransfer-Encoding: chunked\r\n\r\n";
+const LOG_EVERY: Duration = Duration::from_millis(200);
 const BODY_TIMEOUT: Duration = Duration::from_secs(20);
 const CSP: &str = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'";
 
@@ -84,7 +94,7 @@ pub fn run(app: Arc<App>) -> anyhow::Result<()> {
 async fn serve(app: Arc<App>) -> anyhow::Result<()> {
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 80))).await?;
     info!("HTTP server listening on port 80");
-    let router = router(app);
+    let router = router(app.clone());
     // Bounds buffers and sockets.
     let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut http = http1::Builder::new();
@@ -106,12 +116,73 @@ async fn serve(app: Arc<App>) -> anyhow::Result<()> {
             warn!("HTTP: too little memory, dropping a request");
             continue;
         }
-        let connection = http.serve_connection(TokioIo::new(stream), TowerToHyperService::new(router.clone()));
+        let (http, app, router) = (http.clone(), app.clone(), router.clone());
         tokio::spawn(async move {
-            let _permit = permit;
+            let mut stream = stream;
+            if wants_log(&app, &mut stream).await {
+                drop(permit);
+                // The reader is gone.
+                let _ = send_log(stream).await;
+                return;
+            }
+            let connection = http.serve_connection(TokioIo::new(stream), TowerToHyperService::new(router));
             let _ = timeout(CONNECTION_TIMEOUT, connection).await;
         });
     }
+}
+
+/// Takes a valid request for the log from the connection. Any other is left there for the router, errors included.
+///
+/// The log is sent without hyper, which would hold on to 20 KB of buffers for as long as someone reads.
+async fn wants_log(app: &App, stream: &mut TcpStream) -> bool {
+    let mut buffer = [0; 1024];
+    for _ in 0..40 {
+        let Ok(length @ 1..) = stream.peek(&mut buffer).await else {
+            return false;
+        };
+        let start = &buffer[..length.min(LOG_REQUEST.len())];
+        if !LOG_REQUEST.starts_with(start) {
+            return false;
+        }
+        if let Some(end) = buffer[..length].windows(4).position(|w| w == b"\r\n\r\n") {
+            let headers = std::str::from_utf8(&buffer[..end])
+                .map(authorization)
+                .unwrap_or_default();
+            return is_admin(app, &headers) && stream.read_exact(&mut buffer[..end + 4]).await.is_ok();
+        }
+        // The rest is on its way.
+        sleep(Duration::from_millis(50)).await;
+    }
+    false
+}
+
+/// The one header of a request that matters here.
+fn authorization(request: &str) -> HeaderMap {
+    request
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        .filter_map(|(_, value)| Some((header::AUTHORIZATION, value.trim().parse().ok()?)))
+        .collect()
+}
+
+/// The latest reader. The oldest of too many ends, so that a lost connection cannot keep its place.
+static LOG_READER: AtomicU32 = AtomicU32::new(0);
+
+/// Sends the lines still in memory, and then each new one.
+async fn send_log(mut stream: TcpStream) -> std::io::Result<()> {
+    let reader = LOG_READER.fetch_add(1, Relaxed) + 1;
+    stream.write_all(LOG_RESPONSE).await?;
+    let mut position = 0;
+    while LOG_READER.load(Relaxed).wrapping_sub(reader) < LOG_READERS {
+        let Some(text) = logging::read(&mut position, 1024) else {
+            sleep(LOG_EVERY).await;
+            continue;
+        };
+        let chunk = [format!("{:x}\r\n", text.len()).as_bytes(), &text, b"\r\n"].concat();
+        timeout(BODY_TIMEOUT, stream.write_all(&chunk)).await??;
+    }
+    stream.write_all(b"0\r\n\r\n").await
 }
 
 /// Waits for memory if a TLS handshake or other requests use it now.
@@ -140,6 +211,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/v1/sensors", get(sensors))
         .route("/api/v1/sensors/{id}", get(sensor))
         .route("/api/v1/heard", get(heard))
+        .route("/api/v1/log", get(log))
+        .route("/api/v1/receiver", post(receiver))
         .route("/api/v1/settings", get(settings).patch(change_settings))
         .route("/api/v1/firmware", post(firmware))
         .route("/api/v1/firmware/url", post(firmware_from_url))
@@ -295,6 +368,46 @@ struct Since {
 
 async fn heard(State(app): State<Arc<App>>, Query(query): Query<Since>) -> Reply {
     ok(app.with_registry(|r, s| r.heard_json(s, query.since, uptime_s())))
+}
+
+/// Gets the requests that `wants_log` left: those without a valid token.
+async fn log(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
+    admin(&app, &headers)?;
+    Err(Error(StatusCode::BAD_REQUEST, "The request is too long".into()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Decode,
+    Raw,
+    Unfiltered,
+    Scan,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Receiver {
+    mode: Mode,
+}
+
+async fn receiver(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Reply {
+    admin(&app, &headers)?;
+    let body = json_body(&headers, body).await?;
+    let wanted: Receiver = serde_json::from_slice(&body).map_err(|_| {
+        let message = "Send {\"mode\": \"...\"} with decode, raw, unfiltered or scan";
+        Error(StatusCode::UNPROCESSABLE_ENTITY, message.into())
+    })?;
+    let key = match wanted.mode {
+        Mode::Decode => b'd',
+        Mode::Raw => b'r',
+        Mode::Unfiltered => b'u',
+        Mode::Scan => b's',
+    };
+    if !app.radio_found.load(Relaxed) || app.keys.send(key).is_err() {
+        return Err(Error(StatusCode::CONFLICT, "The radio is off or not found".into()));
+    }
+    ok(json!({}))
 }
 
 async fn settings(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {

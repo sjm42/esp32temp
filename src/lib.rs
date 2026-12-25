@@ -3,6 +3,7 @@
 pub mod decoder;
 pub mod ds18b20;
 pub mod esphome;
+pub mod logging;
 pub mod publish;
 pub mod registry;
 pub mod sensor;

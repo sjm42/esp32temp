@@ -1,24 +1,17 @@
 //! Input over USB serial: keys for the receiver, and settings as one line of JSON.
 
-use std::sync::mpsc::Sender;
-
 use esp32temp::settings::MAX_JSON;
 use log::{info, warn};
 
 use super::app::App;
 
+#[derive(Default)]
 pub struct Console {
-    /// To the receiver, which is gone if there is no radio.
-    keys: Sender<u8>,
     /// A line of settings being typed.
     line: Vec<u8>,
 }
 
 impl Console {
-    pub fn new(keys: Sender<u8>) -> Self {
-        Self { keys, line: Vec::new() }
-    }
-
     /// Handles what was typed.
     pub fn poll(&mut self, app: &App) {
         while let Some(key) = read_key() {
@@ -32,8 +25,8 @@ impl Console {
                     Ok(effect) => info!("Settings stored{}", if effect.restart { ", restarting" } else { "" }),
                     Err(e) => warn!("Settings not changed: {e}"),
                 }
-            } else if !matches!(key, b'\r' | b'\n') && self.keys.send(key).is_err() {
-                println!("The radio is off. Settings can be sent as one line of JSON.");
+            } else if !matches!(key, b'\r' | b'\n') && app.keys.send(key).is_err() {
+                info!("The radio is off. Settings can be sent as one line of JSON.");
             }
         }
     }

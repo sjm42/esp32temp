@@ -6,6 +6,7 @@ mod console;
 mod edges;
 mod esphome;
 mod http;
+pub mod logging;
 mod mqtt;
 mod mqtt_client;
 mod onewire;
@@ -43,13 +44,13 @@ use self::{
 
 /// Runs until the settings or an update ask for a restart.
 pub fn run() -> anyhow::Result<()> {
-    let app = Arc::new(App::new()?);
+    let (keys, key_input) = mpsc::channel();
+    let app = Arc::new(App::new(keys)?);
     info!("esp32temp {} {}", env!("CARGO_PKG_VERSION"), app.hostname());
 
     let peripherals = Peripherals::take()?;
     let mut board = Board::new(peripherals.pins);
     let mut wired_pins = board.wired_pins();
-    let (keys, key_input) = mpsc::channel();
     if app.with_settings(|s| s.radio) {
         let (spi, pins, receiver) = (peripherals.spi2, board.radio, app.clone());
         spawn(c"radio", 12 * 1024, move || receive(spi, pins, receiver, key_input))?;
@@ -75,7 +76,7 @@ pub fn run() -> anyhow::Result<()> {
     let mqtt = app.clone();
     spawn(c"mqtt", 8 * 1024, move || mqtt::run(&mqtt))?;
 
-    let mut console = Console::new(keys);
+    let mut console = Console::default();
     while !app.restart_due() {
         console.poll(&app);
         thread::sleep(Duration::from_millis(20));

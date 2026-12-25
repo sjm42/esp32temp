@@ -5,6 +5,7 @@ use std::{
     sync::{
         Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed},
+        mpsc::Sender,
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -36,6 +37,8 @@ pub struct App {
     pub setup: AtomicBool,
     /// The CC1101 answered.
     pub radio_found: AtomicBool,
+    /// Keys for the receiver, as typed on the console. Without a radio nobody takes them.
+    pub keys: Sender<u8>,
     wired_gpios: OnceLock<Vec<u8>>,
     pub mqtt_online: AtomicBool,
     /// The MQTT settings changed: end the session and start with the new ones.
@@ -61,7 +64,7 @@ pub fn utc() -> Option<u64> {
 }
 
 impl App {
-    pub fn new() -> anyhow::Result<Self> {
+    pub fn new(keys: Sender<u8>) -> anyhow::Result<Self> {
         let store = EspCustomNvs::new(EspCustomNvsPartition::take("settings")?, "esp32temp", true)?;
         let mut buffer = vec![0; MAX_JSON];
         let settings = match store.get_blob(SETTINGS_KEY, &mut buffer)? {
@@ -92,6 +95,7 @@ impl App {
             wifi_dbm: AtomicI32::new(0),
             setup: AtomicBool::new(false),
             radio_found: AtomicBool::new(false),
+            keys,
             wired_gpios: OnceLock::new(),
             mqtt_online: AtomicBool::new(false),
             mqtt_changed: AtomicBool::new(false),

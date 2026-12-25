@@ -57,6 +57,8 @@ pub struct Snooper<'a> {
     /// Start of the current second and the unfiltered spans printed in it.
     window: Instant,
     printed: usize,
+    /// The line being put together in that mode.
+    unfiltered: String,
     last_burst: Option<Instant>,
     /// Keys typed on the USB console.
     keys: Receiver<u8>,
@@ -77,13 +79,14 @@ impl<'a> Snooper<'a> {
             last_edge: Instant::now(),
             window: Instant::now(),
             printed: 0,
+            unfiltered: String::new(),
             last_burst: None,
             keys,
         }
     }
 
     pub fn run(&mut self) -> anyhow::Result<()> {
-        println!("{HELP}");
+        info!("{HELP}");
         self.enter(Mode::Decode)?;
         let mut last_status = Instant::now();
         let mut last_edges = Edges::counts().0;
@@ -118,8 +121,8 @@ impl<'a> Snooper<'a> {
                 b'r' => self.enter(Mode::Raw)?,
                 b'u' => self.enter(Mode::Unfiltered)?,
                 b'd' => self.enter(Mode::Decode)?,
-                b'?' => println!("mode {:?}. {HELP}", self.mode),
-                _ => println!("{HELP}"),
+                b'?' => info!("mode {:?}. {HELP}", self.mode),
+                _ => info!("{HELP}"),
             }
         }
         Ok(any)
@@ -204,7 +207,7 @@ impl<'a> Snooper<'a> {
             Err(reason) => warn!("REJECTED: {reason}"),
         }
         for other in burst.packets.iter().filter(|p| **p != bits) {
-            println!("    differs: {other}");
+            info!("    differs: {other}");
         }
     }
 
@@ -217,21 +220,25 @@ impl<'a> Snooper<'a> {
             line += &format!(" {}/{gap}", pair[0].us);
             // One line per packet.
             if gap >= 3000 {
-                println!("{line}");
+                info!("{line}");
                 line.truncate(3);
             }
         }
-        println!("{line}");
+        info!("{line}");
     }
 
     fn print_unfiltered(&mut self, span: Span) {
-        if self.window.elapsed() >= Duration::from_secs(1) {
-            println!();
+        let second_over = self.window.elapsed() >= Duration::from_secs(1);
+        if second_over || self.unfiltered.len() > 1000 {
+            info!("{}", self.unfiltered);
+            self.unfiltered.clear();
+        }
+        if second_over {
             (self.window, self.printed) = (Instant::now(), 0);
         }
         if self.printed < UNFILTERED_PER_S {
             self.printed += 1;
-            print!("{}{} ", if span.high { '+' } else { '-' }, span.us);
+            self.unfiltered += &format!("{}{} ", if span.high { '+' } else { '-' }, span.us);
         }
     }
 
@@ -259,7 +266,7 @@ impl<'a> Snooper<'a> {
         info!("scan: {sweeps} sweeps, peak RSSI per step");
         for (step, dbm) in peaks.iter().enumerate() {
             let bar = "#".repeat(((dbm + 110).max(0) / 2) as usize);
-            println!("  {:.3} MHz {dbm:4} dBm {bar}", scan_hz(step) as f32 / 1e6);
+            info!("  {:.3} MHz {dbm:4} dBm {bar}", scan_hz(step) as f32 / 1e6);
         }
         Ok(())
     }

@@ -61,6 +61,8 @@ an image contains the password. To set the admin token on the device, use the se
 | `GET /api/v1/sensors`           |       | The latest reading of each accepted sensor                           |
 | `GET /api/v1/sensors/auriol-8B` |       | One of them                                                          |
 | `GET /api/v1/heard?since=<n>`   |       | The latest packets heard, accepted or not                            |
+| `GET /api/v1/log`               | yes   | The log as it is written, after the last 6 KB of it. For three readers |
+| `POST /api/v1/receiver`         | yes   | `{"mode": "raw"}`: switches the [mode](#radio-modes) of the receiver |
 | `GET /api/v1/settings`          | yes   | Settings without secrets                                             |
 | `PATCH /api/v1/settings`        | yes   | Changes what is named; the reply says whether the device restarts    |
 | `POST /api/v1/firmware`         | yes   | An image as the raw body                                             |
@@ -126,16 +128,32 @@ different.
 Upload an image on the Maintenance page, or enter a URL to download it from. A damaged image, one for other firmware or an
 older version is refused. A new image that restarts before it has joined the network is rolled back.
 
-An image takes 1.87 of the 2.03 MB of a slot. RAM is the tighter limit: some 72 KB is free with MQTT over TLS. There is not
+An image takes 1.88 of the 2.03 MB of a slot. RAM is the tighter limit: some 72 KB is free with MQTT over TLS. There is not
 enough for two TLS sessions, so MQTT over TLS pauses during an update.
 
 Dependencies follow the latest releases, except `libc`, held at 0.2.191: 0.2.192 does not build with esp-idf-sys 0.39.0.
 After changing the ESP-IDF components in `Cargo.toml`, also delete `components_esp32*.lock` and touch
 `sdkconfig.defaults`, or the old versions stay in use.
 
+## Log
+
+```sh
+TOKEN=... ./monitor esp32temp-47b504.local | tee -a esp32temp.log     # over the network
+TOKEN=... ./monitor esp32temp-47b504.local raw                        # the same, in another radio mode
+```
+
+The same lines go to the USB serial port. Their time is in UTC, or `up` and the seconds since the start until the clock is
+set.
+
+**Do not keep the USB serial port open while receiving**, at least not without trying it. Next to one router, an open port
+raised the noise over the whole band from below the sensor's -66 dBm to -53 dBm, and nothing was decoded. It chopped the
+signal in steps of 1 ms, the frame time of USB. Every transmission arrived again as soon as the port was closed, with the
+cable still plugged in for power. At a desktop computer an open port did no harm.
+
 ## Radio modes
 
-Send a single key over the USB serial port. The firmware starts in decode mode.
+`./monitor <address> <mode>` switches over the network. Over the USB serial port, send a single key. The firmware starts in
+decode mode. It accepts no sensors in scan mode.
 
 | Key | Mode                                                                          |
 |-----|-------------------------------------------------------------------------------|
@@ -196,6 +214,7 @@ A reading is accepted if at least 3 packets of a burst are identical, the consta
 | `src/device/radio.rs`         | CC1101 registers, tuning and RSSI                          |
 | `src/device/snooper.rs`       | Receive loop and its modes                                 |
 | `src/device/console.rs`       | Keys and settings over USB serial                          |
+| `src/device/logging.rs`       | Log lines with date and time, on USB and kept for the network |
 | `src/device/wifi.rs`          | Station, setup network, clock and mDNS                     |
 | `src/device/http.rs`          | Web pages and REST API                                     |
 | `src/device/mqtt.rs`          | MQTT sessions; `mqtt_client.rs` wraps ESP-IDF's client     |

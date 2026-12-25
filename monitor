@@ -1,0 +1,20 @@
+#!/bin/sh
+# Show the log of a board over the network: TOKEN=<admin token> ./monitor <address> [decode|raw|unfiltered|scan]
+# With a mode, switches the receiver to it first. After a lost connection the latest lines come again.
+set -e
+: "${1:?Give the address of the board}" "${TOKEN:?Set it to the admin token}"
+# From a pipe, so that the token is not in the process list. Without keepalive, a restart of the board goes unnoticed.
+request() { printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | curl -K - -sS --connect-timeout 5 --keepalive-time 10 "$@"; }
+if [ "$2" ]; then
+    request -f -H 'Content-Type: application/json' -d "{\"mode\": \"$2\"}" "http://$1/api/v1/receiver" >/dev/null
+fi
+while :; do
+    echo "--- $(date '+%F %T') connecting to $1"
+    if request -N "http://$1/api/v1/log"; then
+        # Not a lost connection. Coming back would only push out another reader.
+        echo "--- ended by the board: three others have come to read the log"
+        exit
+    fi
+    echo
+    sleep 2
+done

@@ -13,7 +13,7 @@ mod descriptor {
 #[cfg(target_os = "espidf")]
 fn main() {
     esp_idf_sys::link_patches();
-    esp_idf_svc::log::EspLogger::initialize_default();
+    device::logging::install();
     if let Err(error) = device::run() {
         log::error!("Fatal error: {error:#}. Rebooting...");
     }
