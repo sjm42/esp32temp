@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>esp32temp</title>
+  <link rel="icon" type="image/svg+xml" href="/logo.svg">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="app">
+    <header class="masthead">
+      <a class="brand" href="/" data-tab-link="overview">
+        <img src="/logo.svg" alt="" width="48" height="48">
+        <span><b>esp32temp</b><small id="device">Wired and wireless thermometers</small></span>
+      </a>
+      <div class="session">
+        <div class="badges" role="status" aria-live="polite">
+          <span class="badge" id="modeBadge" data-state="off">Connecting</span>
+          <span class="badge" id="accessBadge" data-state="off">Locked</span>
+        </div>
+        <form class="row" id="login">
+          <input type="password" id="token" autocomplete="current-password" placeholder="Admin token"
+            aria-label="Admin token">
+          <button type="submit" id="unlock">Unlock</button>
+          <button type="button" id="lock" hidden>Lock</button>
+        </form>
+      </div>
+    </header>
+
+    <nav class="tabs" aria-label="Sections">
+      <a href="/" data-tab="overview">Overview</a>
+      <a href="/listen" data-tab="listen">Listen</a>
+      <a href="/settings" data-tab="settings" data-admin hidden>Settings</a>
+      <a href="/maintenance" data-tab="maintenance" data-admin hidden>Maintenance</a>
+    </nav>
+
+    <main>
+      <p id="notice" role="status"></p>
+
+      <section id="overview">
+        <h1>Sensors</h1>
+        <div class="cards" id="cards"></div>
+        <article class="panel" id="noSensors" hidden>
+          <h2>Nothing to show yet</h2>
+          <p id="noSensorsText"></p>
+        </article>
+        <article class="panel">
+          <h2>Device</h2>
+          <dl class="facts" id="facts"></dl>
+        </article>
+      </section>
+
+      <section id="listen" hidden>
+        <h1>Listen</h1>
+        <p>Everything the radio hears, whether or not it is passed on. Sensors send about once a minute.</p>
+        <p class="panel" id="heardEmpty"></p>
+        <div id="heard"></div>
+      </section>
+
+      <section id="settings" hidden>
+        <h1>Settings</h1>
+        <form id="config" autocomplete="off">
+          <article class="panel">
+            <h2>Wireless sensors</h2>
+            <label class="choice"><input type="checkbox" id="radio"> A CC1101 radio is connected</label>
+            <p class="hint">Without one, turn this off: its pins can then be used for wired sensors.</p>
+            <label class="choice"><input type="radio" name="accept" id="accept_any"> Accept any sensor heard</label>
+            <label class="choice"><input type="radio" name="accept" id="accept_listed"> Accept only the sensors
+              named below</label>
+            <p class="hint">Accepted sensors appear on the overview and are passed on to MQTT and ESPHome. A neighbour's
+              sensor may be heard too, so naming yours is safer.</p>
+          </article>
+
+          <article class="panel">
+            <h2>Wired sensors</h2>
+            <p>DS18B20 sensors on <span id="wiredPins"></span> are found by themselves and always accepted.</p>
+            <div class="grid">
+              <label>Seconds between readings<input type="number" id="wired_interval_s" min="1" max="86400" required></label>
+              <label>Retries after a failed reading<input type="number" id="wired_retries" min="0" max="20" required></label>
+            </div>
+          </article>
+
+          <article class="panel">
+            <h2>Names</h2>
+            <table id="sensorTable" hidden>
+              <thead><tr><th>ID</th><th>Name</th><th></th></tr></thead>
+              <tbody id="sensorRows"></tbody>
+            </table>
+            <button type="button" id="addSensor">Add a sensor</button>
+            <p class="hint">The overview shows the ID of each sensor. The Listen page can add a wireless one for you.</p>
+          </article>
+
+          <article class="panel">
+            <h2>MQTT</h2>
+            <label class="choice"><input type="checkbox" id="mqtt_enabled"> Publish to an MQTT broker</label>
+            <div class="grid">
+              <label>Broker<input id="mqtt_uri" placeholder="mqtts://broker.example:8883" spellcheck="false">
+                <small>mqtt:// is unencrypted, mqtts:// uses TLS.</small></label>
+              <label>Topic<input id="mqtt_topic" maxlength="64" spellcheck="false">
+                <small>Readings go to <code id="topicExample"></code></small></label>
+              <label>Username <span class="hint">(optional)</span><input id="mqtt_username" autocomplete="off"></label>
+              <label>Password <span class="hint" id="mqtt_password_state"></span>
+                <input type="password" id="mqtt_password" autocomplete="new-password"></label>
+            </div>
+            <label class="choice"><input type="checkbox" id="mqtt_discovery"> Home Assistant discovery</label>
+            <label class="choice"><input type="checkbox" id="mqtt_verify"> Check the broker's TLS certificate</label>
+            <p class="hint" id="verifyOff" hidden>The connection is encrypted, but anyone able to intercept it can pose as
+              the broker and read the MQTT password. For a self-signed broker you can keep the check on by pasting its
+              certificate below.</p>
+            <details>
+              <summary>Private CA or self-signed certificate</summary>
+              <label>Certificate in PEM format
+                <textarea id="mqtt_ca" rows="4" spellcheck="false"
+                  placeholder="-----BEGIN CERTIFICATE-----"></textarea>
+                <small>Leave empty for a broker with a publicly trusted certificate. The certificate must name the
+                  address used above.</small></label>
+            </details>
+          </article>
+
+          <article class="panel">
+            <h2>ESPHome</h2>
+            <label class="choice"><input type="checkbox" id="esphome"> ESPHome native API on port 6053</label>
+            <p class="hint">Add the ESPHome integration in Home Assistant and enter this device's address. The connection
+              is not encrypted. With MQTT discovery on as well, each sensor appears twice.</p>
+          </article>
+
+          <article class="panel">
+            <h2>Wi-Fi</h2>
+            <div class="grid">
+              <label>Network name<input id="wifi_ssid" maxlength="32"></label>
+              <label>Password <span class="hint" id="wifi_password_state"></span>
+                <input type="password" id="wifi_password" autocomplete="new-password" maxlength="64"></label>
+            </div>
+            <details>
+              <summary>Enterprise and fixed address</summary>
+              <div class="grid">
+                <label>Enterprise username<input id="wifi_username" maxlength="64" autocomplete="off"></label>
+                <label>IPv4 address<input id="wifi_address" placeholder="DHCP" inputmode="decimal"></label>
+                <label>Mask<input id="wifi_mask" placeholder="255.255.255.0" inputmode="decimal"></label>
+                <label>Gateway<input id="wifi_gateway" inputmode="decimal"></label>
+                <label>DNS server<input id="wifi_dns" inputmode="decimal"></label>
+              </div>
+            </details>
+          </article>
+
+          <article class="panel">
+            <h2>Device</h2>
+            <div class="grid">
+              <label>Hostname<input id="hostname" maxlength="32" spellcheck="false"></label>
+              <label>NTP server<input id="ntp" maxlength="64" placeholder="pool.ntp.org" spellcheck="false"></label>
+              <label>New admin token <span class="hint" id="admin_token_state"></span>
+                <input type="password" id="admin_token" minlength="16" maxlength="128" autocomplete="new-password">
+                <small>16 to 128 characters without spaces. Keep a copy.</small></label>
+            </div>
+          </article>
+
+          <div class="row">
+            <button class="primary" type="submit" id="save">Save settings</button>
+            <small>Changes to the radio, Wi-Fi, ESPHome, hostname or NTP restart the device.</small>
+          </div>
+        </form>
+      </section>
+
+      <section id="maintenance" hidden>
+        <h1>Maintenance</h1>
+        <article class="panel">
+          <h2>Firmware update</h2>
+          <p>Upload an image made with <code>./make_ota_image</code>. The device checks it, restarts into it, and
+            returns to the current version if the new one does not start.</p>
+          <form id="update">
+            <label>Firmware image<input type="file" id="file" accept=".bin" required></label>
+            <progress id="progress" max="100" value="0" hidden></progress>
+            <button type="submit" class="primary" id="upload">Update</button>
+          </form>
+          <form id="updateUrl">
+            <label>Or let the device download it<input type="url" id="firmwareUrl" maxlength="512" required
+              pattern="https?://.+" placeholder="http://server.example/esp32temp.bin" spellcheck="false"></label>
+            <button type="submit" id="download">Download and update</button>
+          </form>
+        </article>
+        <article class="panel">
+          <h2>Restart</h2>
+          <button type="button" id="restart">Restart the device</button>
+        </article>
+        <article class="panel danger">
+          <h2>Factory reset</h2>
+          <p>Erases all settings, the Wi-Fi password and the admin token included. The device then opens its setup
+            network. Holding the BOOT button for 5 seconds does the same.</p>
+          <form class="row" id="reset">
+            <input id="resetConfirm" placeholder="Type the device ID" aria-label="Device ID to confirm" required>
+            <button type="submit">Erase settings</button>
+          </form>
+        </article>
+        <article class="panel">
+          <h2>Diagnostics</h2>
+          <pre id="diagnostics"></pre>
+        </article>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

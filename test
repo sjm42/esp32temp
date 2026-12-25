@@ -1,0 +1,5 @@
+#!/bin/sh
+# Decoder tests on the host.
+set -e
+cd "$(dirname "$0")"
+exec cargo +stable test --lib --target "$(rustc +stable -vV | sed -n 's/^host: //p')" "$@"

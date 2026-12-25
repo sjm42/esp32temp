@@ -1,32 +1,16 @@
 [build]
-# Uncomment the relevant target for your chip here (ESP32, ESP32-S2, ESP32-S3 or ESP32-C3)
-#target = "xtensa-esp32-espidf"
 target = "riscv32imc-esp-espidf"
+
+# ESP-IDF 6 uses picolibc; `espidf_picolibc` gives `libc` and `std` its `O_*` flag values.
+[target.riscv32imc-esp-espidf]
+linker = "ldproxy"
+rustflags = ["--cfg", "espidf_time64", "--cfg", "espidf_picolibc", "--cfg", "mio_unsupported_force_poll_poll"]
 
 [target.xtensa-esp32-espidf]
 linker = "ldproxy"
-runner = "espflash flash --monitor --partition-table ./partitions.csv --erase-parts otadata"
 rustflags = [
-    "--cfg",
-    "mio_unsupported_force_poll_poll",
-    "--cfg",
-    "espidf_time64",
-    "-A",
-    "linker-messages",
-    "-C",
-    "default-linker-libraries",
-]
-
-[target.riscv32imc-esp-espidf]
-linker = "ldproxy"
-runner = "espflash flash --monitor --partition-table ./partitions.csv --erase-parts otadata"
-rustflags = [
-    "--cfg",
-    "mio_unsupported_force_poll_poll",
-    "--cfg",
-    "espidf_time64",
-    "-A",
-    "linker-messages",
+    "--cfg", "espidf_time64", "--cfg", "espidf_picolibc", "--cfg", "mio_unsupported_force_poll_poll",
+    "-C", "default-linker-libraries",
 ]
 
 [unstable]
@@ -34,5 +18,6 @@ build-std = ["std", "panic_abort"]
 
 [env]
 CRATE_CC_NO_DEFAULTS = "1"
+# For the ESP32, ./flash and ./make_ota_image set MCU=esp32.
 MCU = "esp32c3"
-ESP_IDF_VERSION = "v6.1"
+ESP_IDF_VERSION = "v6.1.1"

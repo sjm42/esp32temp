@@ -1,0 +1,15 @@
+#!/bin/sh
+# Build for a board: ./build_board c3|wroom32. Sourced by ./flash and ./make_ota_image for the names it sets.
+set -e
+cd "$(dirname "$0")"
+board=${1:-c3}
+case $board in
+c3) chip=esp32c3 target=riscv32imc-esp-espidf frequency=80mhz ;;
+wroom32) chip=esp32 target=xtensa-esp32-espidf frequency=40mhz ;;
+*)
+    echo "Unknown board $board: c3 or wroom32" >&2
+    exit 2
+    ;;
+esac
+MCU=$chip cargo build --release --target $target
+dir=target/$target/release

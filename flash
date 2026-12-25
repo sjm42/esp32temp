@@ -1,0 +1,22 @@
+#!/bin/sh
+# Build and flash with this project's own bootloader and partition table: ./flash [c3|wroom32] [--erase]
+# --erase clears the whole chip first, the settings included. A board that ran version 1 or 2 needs it once.
+set -e
+cd "$(dirname "$0")"
+: "${ESPFLASH_PORT:?Set it to the board, see /dev/serial/by-id/}"
+board=c3 erase=
+for argument; do
+    case $argument in
+    --erase) erase=1 ;;
+    *) board=$argument ;;
+    esac
+done
+. ./build_board "$board"
+bootloader=$dir/build/bootloader.bin
+[ -f "$bootloader" ] || bootloader=$dir/bootloader.bin
+if [ "$erase" ]; then
+    espflash erase-flash --chip $chip --port "$ESPFLASH_PORT"
+fi
+espflash flash --chip $chip --port "$ESPFLASH_PORT" --flash-size 4mb --flash-mode dio --flash-freq $frequency \
+    --bootloader "$bootloader" --partition-table partitions.csv --target-app-partition ota_0 --erase-parts otadata \
+    "$dir/esp32temp"

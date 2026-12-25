@@ -1,0 +1,383 @@
+//! Web pages and the REST API, and the ESPHome API on the same runtime.
+
+use std::{
+    net::{Ipv4Addr, SocketAddr},
+    sync::{Arc, atomic::Ordering::Relaxed},
+    time::Duration,
+};
+
+use axum::{
+    Json, Router,
+    body::{Body, Bytes, to_bytes},
+    extract::{Path, Query, Request, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use esp_idf_svc::{io::vfs::MountedEventfs, ota::EspOta};
+use esp_idf_sys as sys;
+use esp32temp::{sensor::SensorId, settings::MAX_JSON};
+use http_body_util::BodyExt;
+use hyper::server::conn::http1;
+use hyper_util::{
+    rt::{TokioIo, TokioTimer},
+    service::TowerToHyperService,
+};
+use log::{info, warn};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::{
+    net::TcpListener,
+    sync::Semaphore,
+    time::{sleep, timeout},
+};
+
+use super::{
+    app::{App, uptime_s, utc},
+    board::MODEL,
+    esphome, update,
+};
+
+const MAX_CONNECTIONS: usize = 3;
+/// Long enough for a firmware upload.
+const CONNECTION_TIMEOUT: Duration = Duration::from_secs(240);
+/// A request is served only while there is a free block of this size. A failed allocation would restart the device.
+const MEMORY_RESERVE: usize = 20 * 1024;
+const BODY_TIMEOUT: Duration = Duration::from_secs(20);
+const CSP: &str = "default-src 'self'; frame-ancestors 'none'; base-uri 'none'";
+
+macro_rules! asset {
+    ($name:literal, $mime:literal) => {
+        get(|| async {
+            (
+                [
+                    (header::CONTENT_TYPE, $mime),
+                    (header::CONTENT_ENCODING, "gzip"),
+                    (header::CONTENT_SECURITY_POLICY, CSP),
+                    (header::CACHE_CONTROL, "no-cache"),
+                ],
+                include_bytes!(concat!(env!("OUT_DIR"), "/", $name, ".gz")) as &[u8],
+            )
+        })
+    };
+}
+
+pub fn run(app: Arc<App>) -> anyhow::Result<()> {
+    // Mio's poll backend needs an eventfd to wake the runtime.
+    let _eventfs = MountedEventfs::mount(1)?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?
+        .block_on(async {
+            // The network stack exists once the Wi-Fi task has given the device an address.
+            while app.address().is_none() {
+                sleep(Duration::from_millis(300)).await;
+            }
+            if app.with_settings(|s| s.esphome) && !app.setup.load(Relaxed) {
+                tokio::try_join!(serve(app.clone()), esphome::serve(app)).map(|_| ())
+            } else {
+                serve(app).await
+            }
+        })
+}
+
+async fn serve(app: Arc<App>) -> anyhow::Result<()> {
+    let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 80))).await?;
+    info!("HTTP server listening on port 80");
+    let router = router(app);
+    // Bounds buffers and sockets.
+    let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let mut http = http1::Builder::new();
+    http.timer(TokioTimer::new())
+        .header_read_timeout(Duration::from_secs(10))
+        .max_buf_size(8192)
+        .keep_alive(false);
+    loop {
+        let permit = connections.clone().acquire_owned().await?;
+        let stream = match listener.accept().await {
+            Ok((stream, _)) => stream,
+            Err(e) => {
+                warn!("HTTP: accept failed: {e}");
+                sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+        };
+        if !memory_available().await {
+            warn!("HTTP: too little memory, dropping a request");
+            continue;
+        }
+        let connection = http.serve_connection(TokioIo::new(stream), TowerToHyperService::new(router.clone()));
+        tokio::spawn(async move {
+            let _permit = permit;
+            let _ = timeout(CONNECTION_TIMEOUT, connection).await;
+        });
+    }
+}
+
+/// Waits for memory if a TLS handshake or other requests use it now.
+async fn memory_available() -> bool {
+    for _ in 0..50 {
+        if unsafe { sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_8BIT) } as usize >= MEMORY_RESERVE {
+            return true;
+        }
+        sleep(Duration::from_millis(100)).await;
+    }
+    false
+}
+
+fn router(app: Arc<App>) -> Router {
+    let page = || asset!("index.html", "text/html; charset=utf-8");
+    Router::new()
+        // The tabs have addresses of their own, and one page.
+        .route("/", page())
+        .route("/listen", page())
+        .route("/settings", page())
+        .route("/maintenance", page())
+        .route("/app.css", asset!("app.css", "text/css; charset=utf-8"))
+        .route("/app.js", asset!("app.js", "text/javascript; charset=utf-8"))
+        .route("/logo.svg", asset!("logo.svg", "image/svg+xml"))
+        .route("/api/v1/status", get(status))
+        .route("/api/v1/sensors", get(sensors))
+        .route("/api/v1/sensors/{id}", get(sensor))
+        .route("/api/v1/heard", get(heard))
+        .route("/api/v1/settings", get(settings).patch(change_settings))
+        .route("/api/v1/firmware", post(firmware))
+        .route("/api/v1/firmware/url", post(firmware_from_url))
+        .route("/api/v1/restart", post(restart))
+        .route("/api/v1/factory-reset", post(factory_reset))
+        .fallback(|| async { Error(StatusCode::NOT_FOUND, "No such resource".into()) })
+        .with_state(app)
+}
+
+struct Error(StatusCode, String);
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        (self.0, no_store(json!({ "error": self.1 }))).into_response()
+    }
+}
+
+type Reply = Result<Response, Error>;
+
+fn no_store(value: Value) -> impl IntoResponse {
+    ([(header::CACHE_CONTROL, "no-store")], Json(value))
+}
+
+fn ok(value: Value) -> Reply {
+    Ok(no_store(value).into_response())
+}
+
+fn token(headers: &HeaderMap) -> Option<&str> {
+    headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Bearer ")
+}
+
+/// The admin token is needed, except on the setup network while none is set.
+fn is_admin(app: &App, headers: &HeaderMap) -> bool {
+    app.with_settings(|s| match token(headers) {
+        Some(token) => s.token_valid(token),
+        None => app.setup.load(Relaxed) && !s.token_set(),
+    })
+}
+
+fn admin(app: &App, headers: &HeaderMap) -> Result<(), Error> {
+    if is_admin(app, headers) {
+        return Ok(());
+    }
+    let message = if !app.with_settings(|s| s.token_set()) {
+        "No admin token is set. Set one from the setup network"
+    } else if token(headers).is_some() {
+        "The admin token is not valid"
+    } else {
+        "The admin token is required"
+    };
+    Err(Error(StatusCode::UNAUTHORIZED, message.into()))
+}
+
+/// Other web sites cannot send this content type without asking first, which this server never allows.
+fn json_only(headers: &HeaderMap) -> Result<(), Error> {
+    let json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("application/json"));
+    if json {
+        Ok(())
+    } else {
+        Err(Error(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Send application/json".into(),
+        ))
+    }
+}
+
+async fn json_body(headers: &HeaderMap, body: Body) -> Result<Bytes, Error> {
+    json_only(headers)?;
+    match timeout(BODY_TIMEOUT, to_bytes(body, MAX_JSON)).await {
+        Ok(Ok(body)) => Ok(body),
+        Ok(Err(_)) => Err(Error(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large".into())),
+        Err(_) => Err(Error(StatusCode::REQUEST_TIMEOUT, "The request did not arrive".into())),
+    }
+}
+
+async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
+    let admin = is_admin(&app, &headers);
+    let slot = EspOta::new()
+        .and_then(|ota| ota.get_running_slot())
+        .map(|s| s.label.to_string());
+    let (free, lowest, largest) = unsafe {
+        (
+            sys::esp_get_free_heap_size(),
+            sys::esp_get_minimum_free_heap_size(),
+            sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_8BIT),
+        )
+    };
+    let settings = app.settings();
+    ok(json!({
+        "device": app.id,
+        "chip": MODEL,
+        "hostname": app.hostname(),
+        "firmware": env!("CARGO_PKG_VERSION"),
+        "slot": slot.ok(),
+        "uptime_s": uptime_s(),
+        "utc": utc(),
+        "admin": admin,
+        "admin_token_set": settings.token_set(),
+        "setup": app.setup.load(Relaxed),
+        "updating": app.updating.load(Relaxed),
+        "accept_any": settings.accept_any,
+        "radio": match (settings.radio, app.radio_found.load(Relaxed)) {
+            (false, _) => "off",
+            (true, false) => "not found",
+            (true, true) => "receiving",
+        },
+        "wired": { "gpios": app.wired_gpios(), "interval_s": settings.wired.interval_s },
+        "wifi": {
+            "address": app.address(),
+            "rssi_dbm": Some(app.wifi_dbm.load(Relaxed)).filter(|dbm| *dbm != 0),
+        },
+        "mqtt": {
+            "enabled": settings.mqtt.enabled,
+            "tls": settings.mqtt.tls(),
+            "verify": settings.mqtt.verify,
+            "online": app.mqtt_online.load(Relaxed),
+        },
+        "esphome": { "enabled": settings.esphome, "clients": app.esphome_clients.load(Relaxed) },
+        "memory": { "free": free, "lowest_free": lowest, "largest_block": largest,
+            "unused_stack": super::unused_stacks().into_iter().collect::<std::collections::BTreeMap<_, _>>() },
+    }))
+}
+
+async fn sensors(State(app): State<Arc<App>>) -> Reply {
+    let list = app.with_registry(|r, s| r.published(s, uptime_s()));
+    ok(json!({ "sensors": list.iter().map(|p| p.json()).collect::<Vec<_>>() }))
+}
+
+async fn sensor(State(app): State<Arc<App>>, Path(id): Path<String>) -> Reply {
+    let list = app.with_registry(|r, s| r.published(s, uptime_s()));
+    match id
+        .parse::<SensorId>()
+        .ok()
+        .and_then(|id| list.iter().find(|p| p.id == id))
+    {
+        Some(sensor) => ok(sensor.json()),
+        None => Err(Error(StatusCode::NOT_FOUND, "No such sensor".into())),
+    }
+}
+
+#[derive(Deserialize)]
+struct Since {
+    #[serde(default)]
+    since: u32,
+}
+
+async fn heard(State(app): State<Arc<App>>, Query(query): Query<Since>) -> Reply {
+    ok(app.with_registry(|r, s| r.heard_json(s, query.since, uptime_s())))
+}
+
+async fn settings(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
+    admin(&app, &headers)?;
+    ok(app.with_settings(|s| s.redacted()))
+}
+
+async fn change_settings(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Reply {
+    admin(&app, &headers)?;
+    let body = json_body(&headers, body).await?;
+    let effect = app
+        .change_settings(&body)
+        .map_err(|e| Error(StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    ok(json!({ "restarting": effect.restart, "settings": app.with_settings(|s| s.redacted()) }))
+}
+
+async fn firmware(State(app): State<Arc<App>>, request: Request) -> Reply {
+    admin(&app, request.headers())?;
+    let (data, outcome) = update::upload(app).map_err(|e| Error(StatusCode::CONFLICT, e))?;
+    let mut body = request.into_body();
+    let mut interrupted = false;
+    loop {
+        match timeout(BODY_TIMEOUT, body.frame()).await {
+            Ok(Some(Ok(frame))) => {
+                let Ok(piece) = frame.into_data() else { continue };
+                // A copy, since each piece would keep the whole read buffer it is part of.
+                if data.send(Bytes::copy_from_slice(&piece)).await.is_err() {
+                    break; // refused; the result says why
+                }
+            }
+            Ok(None) => break,
+            Ok(Some(Err(_))) | Err(_) => {
+                interrupted = true;
+                break;
+            }
+        }
+    }
+    drop(data);
+    installed(outcome, interrupted).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Source {
+    url: String,
+}
+
+async fn firmware_from_url(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Reply {
+    admin(&app, &headers)?;
+    let refused = |e: &str| Error(StatusCode::UNPROCESSABLE_ENTITY, e.into());
+    let body = json_body(&headers, body).await?;
+    let source: Source = serde_json::from_slice(&body).map_err(|_| refused("Send {\"url\": \"...\"}"))?;
+    let url = source.url.trim();
+    if !(url.starts_with("http://") || url.starts_with("https://")) || url.len() > 512 {
+        return Err(refused(
+            "The URL must start with http:// or https:// and have at most 512 characters",
+        ));
+    }
+    let outcome = update::download(app, url.into()).map_err(|e| Error(StatusCode::CONFLICT, e))?;
+    installed(outcome, false).await
+}
+
+async fn installed(outcome: update::Outcome, interrupted: bool) -> Reply {
+    let refused = |e| Error(StatusCode::UNPROCESSABLE_ENTITY, e);
+    match outcome.await {
+        Ok(Ok(version)) => ok(json!({ "version": version, "restarting": true })),
+        Ok(Err(e)) if !interrupted => Err(refused(e)),
+        Ok(Err(e)) => Err(refused(format!("The upload was interrupted: {e}"))),
+        Err(_) => Err(refused("The update task failed".into())),
+    }
+}
+
+async fn restart(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
+    admin(&app, &headers)?;
+    json_only(&headers)?;
+    app.restart_in(1);
+    ok(json!({ "restarting": true }))
+}
+
+async fn factory_reset(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
+    admin(&app, &headers)?;
+    json_only(&headers)?;
+    app.factory_reset()
+        .map_err(|e| Error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    ok(json!({ "restarting": true }))
+}

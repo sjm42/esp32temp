@@ -1,48 +1,24 @@
-// build.rs
-use std::{
-    env, fs,
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::{env, error::Error, fs, io::Write, path::Path};
 
 use flate2::{Compression, write::GzEncoder};
 
-fn main() -> anyhow::Result<()> {
-    println!("cargo:rustc-check-cfg=cfg(esp_idf_bootloader_app_rollback_enable)");
-    bd(build_data::set_GIT_BRANCH())?;
-    bd(build_data::set_GIT_COMMIT())?;
-    bd(build_data::set_SOURCE_TIMESTAMP())?;
-    bd(build_data::set_RUSTC_VERSION())?;
-    bd(build_data::no_debug_rebuilds())?;
+const ASSETS: [&str; 4] = ["index.html", "app.css", "app.js", "logo.svg"];
 
-    // Necessary because of this issue: https://github.com/rust-lang/cargo/issues/9641
-    // see also https://github.com/rust-lang/cargo/issues/9554
+fn main() -> Result<(), Box<dyn Error>> {
+    for name in ASSETS {
+        println!("cargo:rerun-if-changed=web/{name}");
+    }
+    if env::var("CARGO_CFG_TARGET_OS")? != "espidf" {
+        return Ok(());
+    }
     embuild::build::CfgArgs::output_propagated("ESP_IDF")?;
     embuild::build::LinkArgs::output_propagated("ESP_IDF")?;
-    build_static_assets(&PathBuf::from(env::var("OUT_DIR")?))?;
-
+    let out = env::var("OUT_DIR")?;
+    for name in ASSETS {
+        let file = fs::File::create(Path::new(&out).join(name).with_added_extension("gz"))?;
+        let mut gzip = GzEncoder::new(file, Compression::best());
+        gzip.write_all(&fs::read(Path::new("web").join(name))?)?;
+        gzip.finish()?;
+    }
     Ok(())
 }
-
-fn bd(result: Result<(), String>) -> anyhow::Result<()> {
-    result.map_err(anyhow::Error::msg)
-}
-
-fn build_static_assets(out_dir: &Path) -> anyhow::Result<()> {
-    compress_asset("static/form.js", out_dir.join("form.js.gz"))?;
-    compress_asset("static/index.css", out_dir.join("index.css.gz"))?;
-    compress_asset("static/favicon.ico", out_dir.join("favicon.ico.gz"))?;
-    Ok(())
-}
-
-fn compress_asset(src: &str, dst: PathBuf) -> anyhow::Result<()> {
-    println!("cargo:rerun-if-changed={src}");
-
-    let bytes = fs::read(src)?;
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::best());
-    encoder.write_all(&bytes)?;
-    let compressed = encoder.finish()?;
-    fs::write(dst, compressed)?;
-    Ok(())
-}
-// EOF

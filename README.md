@@ -1,300 +1,205 @@
 # esp32temp
 
-Temperature measurement with ESP32 and DS18B20 sensor(s).
+Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
 
-Provides a web interface for monitoring temperatures and configuring the device,
-with optional MQTT publishing and ESPHome native API integration. Supports over-the-air (OTA)
-firmware updates.
+- **DS18B20** 1-Wire sensors on any free pin
+- **Auriol 4-LD5210** temperature and humidity sensors, received with a CC1101 433 MHz radio
 
-## Hardware Targets
+Both are optional. Readings are available on a web page, over a REST API, by MQTT (plain or TLS 1.3) with Home Assistant
+discovery, and over the ESPHome native API.
 
-This firmware supports two hardware targets using Cargo features and target-specific build commands:
+Version 3 joins two projects: esp32temp 2 for the wired sensors, and esp32auriol for the radio and everything else.
 
-- **ESP32-C3** (RISC-V) via feature `esp32-c3` (default in `Cargo.toml` and `.cargo/config.toml`)
-- **ESP-WROOM-32** (Xtensa ESP32) via feature `esp-wroom-32`
+## Hardware
 
-Factory reset button GPIO differs by target:
+A board with 4 MB flash:
 
-- `esp32-c3`: GPIO9
-- `esp-wroom-32`: GPIO0
+| Function                  | ESP32-C3 (WeAct) | ESP-WROOM-32 (not tested yet) |
+|---------------------------|------------------|-------------------------------|
+| Radio: SPI SCK            | GPIO4            | GPIO18                        |
+| Radio: SPI MISO           | GPIO5            | GPIO19                        |
+| Radio: SPI MOSI           | GPIO6            | GPIO23                        |
+| Radio: SPI CS             | GPIO7            | GPIO5                         |
+| Radio: GDO0, received data | GPIO10          | GPIO4                         |
+| DS18B20                   | GPIO0-3          | GPIO21, 22, 25-27, 32, 33     |
+| DS18B20, only without a radio | GPIO4-7, 10  | GPIO4, 18, 19, 23             |
+| Button                    | GPIO9 (BOOT)     | GPIO0 (BOOT)                  |
+| LED                       | GPIO8, on when low | GPIO2, on when high         |
 
-OneWire probe pin lists are selected with `#[cfg(feature = "...")]` in `src/bin/esp32temp.rs`.
-Adding support for other ESP32 boards is mostly a matter of defining a new feature and pin map there.
+The radio is a 433 MHz CC1101 module wired as in esp32multical21; its GDO2 is not connected. **Without one, turn the radio
+off in the settings**: until then its pins are driven as an SPI bus and are not searched for DS18B20 sensors.
 
-## Building & Flashing
+Connect 4.7 kOhm from the data wire to 3.3 V, as the DS18B20 requires. The pin's internal pull-up is on too, but is weak.
+Sensors are found when they are connected, without a restart.
 
-### Prerequisites
+The LED is on in the setup network and flashes for each reading.
 
-- The Espressif `esp` Rust toolchain installed with `espup` (selected by `rust-toolchain.toml`)
-- ESP tools: `espflash`, `ldproxy`, `espup`
+A short press of the button restarts into the setup network with the settings kept. Holding it for 5 s erases the settings.
 
-ESP-IDF is pinned to `v6.1`, with `esp-idf-hal` 0.47, `esp-idf-svc` 0.53 and
-`esp-idf-sys` 0.38. MQTT uses the managed `espressif/mqtt` 1.x component.
-After upgrading ESP-IDF, clear old native build caches with `cargo clean -p esp-idf-sys`
-and `cargo clean -p esp-idf-sys --release` for each target being built.
+## First use
 
-Debian/Ubuntu packages and Rust bootstrap example:
+1. Without Wi-Fi settings the device opens the network `esp32temp-setup-<id>`, password `esp32temp`. Join it and open
+   <http://10.42.42.1/>.
+2. In Settings, set an admin token and the Wi-Fi network, and whether a radio is connected. Readings are open to everyone
+   on the network; the token is needed for settings, updates and restarts. The web page is not encrypted, so neither is
+   the token.
+3. On the network, open `http://esp32temp-<id>.local/` or its address. Wired sensors appear by themselves. Listen shows
+   everything heard by radio, and "Add this sensor" gives a sensor a name. Then choose in Settings whether to accept any
+   wireless sensor or only the named ones.
 
-```bash
-sudo apt -y install build-essential curl git libssl-dev libudev-dev pkg-config python3-venv clang-18
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-chmod 755 rustup.sh
-./rustup.sh
+Settings can also be sent over USB serial as one line of JSON, in the form `PATCH /api/v1/settings` takes. No token is
+needed there.
 
-. "$HOME/.cargo/env"
-cargo install espmonitor espup ldproxy flip-link cargo-espflash espflash
-espup install
-. "$HOME/export-esp.sh"
+If `WIFI_SSID` and `WIFI_PASS` are set in the environment of the build, a device without settings joins that network. Such
+an image contains the password. To set the admin token on the device, use the setup network (press the button) or USB.
 
-# optional & useful
-cargo install cargo-binutils cargo-embed cargo-flash cargo-generate cargo-update probe-run
+## REST API
+
+| Request                         | Token | Purpose                                                              |
+|---------------------------------|-------|----------------------------------------------------------------------|
+| `GET /api/v1/status`            |       | Firmware, radio, Wi-Fi, MQTT, ESPHome and memory                     |
+| `GET /api/v1/sensors`           |       | The latest reading of each accepted sensor                           |
+| `GET /api/v1/sensors/auriol-8B` |       | One of them                                                          |
+| `GET /api/v1/heard?since=<n>`   |       | The latest packets heard, accepted or not                            |
+| `GET /api/v1/settings`          | yes   | Settings without secrets                                             |
+| `PATCH /api/v1/settings`        | yes   | Changes what is named; the reply says whether the device restarts    |
+| `POST /api/v1/firmware`         | yes   | An image as the raw body                                             |
+| `POST /api/v1/firmware/url`     | yes   | `{"url": "http://..."}`: downloads the image                         |
+| `POST /api/v1/restart`          | yes   |                                                                      |
+| `POST /api/v1/factory-reset`    | yes   | Erases the settings                                                  |
+
+Send the token as `Authorization: Bearer <token>`, and `Content-Type: application/json` with changes other than firmware.
+Errors are `{"error": "..."}`.
+
+```sh
+curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -d '{"accept_any": false, "sensors": [{"id": "auriol-8B", "name": "Freezer"}]}' http://esp32temp-47b504.local/api/v1/settings
 ```
 
-### Utility Scripts
+The ID of a wired sensor is the 16 hex digits of its ROM code, starting with 28. That of a wireless one is its model and
+the ID it sends.
 
-Optional helper environment file:
+A wireless sensor not heard for 10 minutes is offline, and a wired one after two missed readings.
 
-```bash
-source env.sh   # WIFI_SSID/WIFI_PASS defaults for build-time config
+## MQTT
+
+All messages are retained. With the topic `esp32temp`:
+
+| Topic                              | Payload                                                                   |
+|------------------------------------|---------------------------------------------------------------------------|
+| `esp32temp/status`                 | `online` or `offline`: the device                                         |
+| `esp32temp/uptime`                 | JSON: `uptime` in seconds, once a minute                                  |
+| `esp32temp/auriol-8B`              | JSON: `temperature`, `humidity`, `battery_low`, `channel`, `rssi_dbm`, `last_heard` |
+| `esp32temp/281CB801000000A2`       | JSON: `temperature`, `last_heard`                                         |
+| `esp32temp/<sensor>/availability`  | `online` or `offline`: the sensor                                         |
+
+The topics and fields that version 2 had are the same.
+
+`mqtts://` uses TLS 1.2 or 1.3. The broker's certificate is checked against the public certificate authorities, or against
+the PEM certificate in the settings: a private CA's, or the broker's own if it is self-signed. The certificate must name
+the address in the settings. "Check the broker's TLS certificate" (`mqtt.verify`) turns the check off. The connection is
+then still encrypted, but anyone able to intercept it can pose as the broker and read the password.
+
+## ESPHome
+
+Add the ESPHome integration in Home Assistant with the device's address and port 6053. It is not encrypted. mDNS
+finds the device only from its own subnet. With MQTT discovery on as well, Home Assistant shows each sensor twice. The
+entities of wired sensors have the same IDs as in version 2.
+
+## Build, flash, test
+
+The `esp` Rust toolchain, `ldproxy` and `espflash` are needed. The first build downloads ESP-IDF v6.1.1.
+
+```sh
+export ESPFLASH_PORT=/dev/serial/by-id/...
+./flash c3              # build, then write bootloader, partition table and firmware
+./flash c3 --erase      # the same, but erase the whole chip first
+./test                  # tests on the host, no hardware needed
+./make_ota_image c3     # build an image for an update over the network
 ```
 
-`env.sh` is local convenience setup for C3 builds. The target-specific scripts set the necessary
-toolchain, target, MCU, and feature flags for their board.
+`wroom32` instead of `c3` builds for the ESP-WROOM-32.
 
-Hardware-specific scripts:
+**A board that ran version 1 or 2 must be flashed over USB with `--erase` once**: the partition table and the settings are
+different.
 
-```bash
-./flash_c3
-./flash_wroom32
+Upload an image on the Maintenance page, or enter a URL to download it from. A damaged image, one for other firmware or an
+older version is refused. A new image that restarts before it has joined the network is rolled back.
 
-./make_ota_image_c3
-./make_ota_image_wroom32
-```
+An image takes 1.87 of the 2.03 MB of a slot. RAM is the tighter limit: some 72 KB is free with MQTT over TLS. There is not
+enough for two TLS sessions, so MQTT over TLS pauses during an update.
 
-Tooling updates (optional):
+Dependencies follow the latest releases, except `libc`, held at 0.2.191: 0.2.192 does not build with esp-idf-sys 0.39.0.
+After changing the ESP-IDF components in `Cargo.toml`, also delete `components_esp32*.lock` and touch
+`sdkconfig.defaults`, or the old versions stay in use.
 
-```bash
-rustup update
-espup update
-cargo install-update -a
-```
+## Radio modes
 
-Dependency checks:
+Send a single key over the USB serial port. The firmware starts in decode mode.
 
-```bash
-cargo outdated --root-deps-only
-cargo update
-```
+| Key | Mode                                                                          |
+|-----|-------------------------------------------------------------------------------|
+| `d` | Decode: one summary and one verdict per burst                                 |
+| `r` | Raw: pulse/gap lengths in us of each burst, one line per packet, then decode  |
+| `u` | Unfiltered: every span including noise, and decoding goes on                  |
+| `s` | Scan: peak RSSI in 36 steps over 433.05-434.79 MHz, reported every 10 s       |
+| `?` | Show the mode and the keys                                                    |
 
-`cargo outdated --root-deps-only` shows direct dependency updates worth considering for
-`Cargo.toml`. `cargo update` refreshes compatible locked versions without changing declared
-requirements. Full `cargo outdated` output may include transitive dependencies that are owned by
-upstream crates rather than this firmware's manifest.
+Every 30 s a status line shows the edge rate, lost edges and peak RSSI. With no transmission, a peak near -78 dBm and
+some 750 edges/s of noise are normal at a desk. Keep the antenna away from other electronics: moving the receiver lowered
+that peak to -84 dBm or less, and weak packets (-73 dBm) then arrived nearly undamaged.
 
-Both OTA-image scripts reject images larger than the smallest OTA slot in `partitions.csv`.
-Their outputs are `firmware-c3.bin` and `firmware-wroom32.bin`.
+## Auriol 4-LD5210 protocol
 
-ESP-IDF component manager lockfiles for MQTT and the RMT-backed 1-Wire bus are committed for both
-supported chips: `components_esp32c3.lock` and `components_esp32.lock`.
+Found by observing one sensor and comparing with its display.
 
-## Internals
+The carrier moves with the sensor's temperature: about 434.05 MHz at 24 C, and about 433.92 MHz in a freezer. The receiver
+is tuned between them, at 433.95 MHz with a 325 kHz filter. That covers both, but has only been tried with the sensor in
+the freezer so far. The frequency is `CENTER_HZ` in `src/device/radio.rs`; use scan mode to find it for other hardware.
 
-### Runtime Architecture
+Bits are sent as a pulse of about 500 us followed by a gap: 1000 us is 0, 2000 us is 1, and 4000 us ends the packet.
+Each transmission repeats the packet at least 12 times. Usually 11 copies arrive, because the first one is often damaged.
 
-The firmware runs on a **Tokio single-threaded async runtime** on top of ESP-IDF / FreeRTOS.
-The main task stack is set to 20 KB (`sdkconfig.defaults`) to accommodate Tokio.
-The entry point (`src/bin/esp32temp.rs`) launches seven concurrent tasks via `tokio::select!`,
-meaning all tasks run cooperatively and the firmware reboots if any of them exits:
+| Bits | Field             | Observed                                                              |
+|------|-------------------|-----------------------------------------------------------------------|
+| 8    | ID                | 0x8B, unchanged after almost two minutes without batteries            |
+| 1    | Battery OK        | Always 1. A low battery has not been seen                             |
+| 1    | Transmit button?  | Always 0. No button found on the sensor                               |
+| 2    | Channel - 1       | Matches all three switch positions                                    |
+| 12   | Temperature x 10  | Matches the display. Two's complement: seen down to -17.0 in a freezer |
+| 4    | Constant          | 1111                                                                  |
+| 8    | Humidity in %     | Matches the display                                                   |
+| 1    | Unknown           | Always 0. Not a parity bit: it stays 0 when a single other bit changes |
 
-Firmware downloads and gateway pings run on one blocking worker with a 20 KB stack,
-so synchronous network calls do not block the async services. Fatal startup and task
-errors are logged before a controlled reboot. Clippy denies explicit panic, unwrap and expect calls.
+The interval depends on the channel: 57 s on 1, 67 s on 2 and 79 s on 3.
 
-| Task              | Source           | Purpose                                                               |
-|-------------------|------------------|-----------------------------------------------------------------------|
-| `poll_sensors`    | `measure.rs`     | Reads DS18B20 sensors at a configurable interval (default 60 s)       |
-| `run_api_server`  | `apiserver.rs`   | Axum HTTP server on port 80 (web UI + REST API)                       |
-| `run_mqtt`        | `mqtt.rs`        | Publishes temperature data to an MQTT broker (optional)               |
-| `run_esphome_api` | `esphome_api.rs` | Exposes sensors through the ESPHome native API on port 6053 (optional) |
-| `wifi_loop`       | `wifi.rs`        | Manages WiFi connection, reconnects on drop                           |
-| `pinger`          | `esp32temp.rs`   | Pings the gateway every 5 minutes, reboots on failure                 |
-| `poll_reset`      | `esp32temp.rs`   | Tracks uptime, monitors target-specific reset/AP-mode button GPIO     |
+A reading is accepted if at least 3 packets of a burst are identical, the constant is 1111 and the humidity is at most
+100 %. Packets of 36 and 37 bits are parsed; other lengths are printed as rejected.
 
-### Startup Sequence
+## Code
 
-1. ESP-IDF patches and logger initialization
-2. Eventfd registration (required by Tokio's mio poll backend)
-3. OTA slot validation — marks current slot as valid
-4. NVS (Non-Volatile Storage) config load — falls back to defaults if missing or corrupt
-5. GPIO pin setup and OneWire bus scan for DS18B20 sensors
-6. WiFi driver creation
-7. Shared state construction and Tokio runtime launch
-8. All concurrent tasks start — HTTP, MQTT and ESPHome wait until WiFi is up;
-   `poll_sensors` waits for NTP time sync before beginning measurements. A missing NTP
-   response leaves measurements waiting while the configuration UI remains available.
+`src/*.rs` is plain Rust with the host tests; `src/device/` needs the chip.
 
-If no WiFi SSID is stored, or if a one-shot AP boot was requested by the reset button, the device
-starts an open access point named `esp32temp` at `10.42.42.1` for manual configuration. Sensor
-polling, MQTT, and ESPHome API serving are disabled while in AP mode.
-
-### Shared State
-
-All tasks share application state through `Arc<Pin<Box<MyState>>>` (`state.rs`).
-Individual fields are protected by `tokio::sync::RwLock` for async-safe concurrent access.
-The config itself (`MyConfig`) is immutable at runtime — changing it via the web UI saves to NVS
-and triggers a reboot.
-
-### Configuration Persistence
-
-Configuration (`config.rs`) is serialized with `postcard` (compact binary format) and protected
-with a CRC-32 checksum. Its application serialization buffer is 512 bytes, including the CRC;
-only the actual serialized bytes are stored in NVS. On boot, if the data is missing, corrupt
-or invalid, defaults are used and saved back. Configuration saves reject values that exceed
-the storage buffer, invalid WiFi credentials, invalid static IPv4 settings and MQTT URLs/topics.
-Polling intervals must be 1–86400 seconds, and read retries must be 0–20.
-
-Default WiFi credentials can be injected at build time via environment variables
-`WIFI_SSID` and `WIFI_PASS`.
-
-The persisted config includes WiFi, IPv4/DHCP, ESPHome API enablement, MQTT settings, sensor retry
-count, and sensor poll interval. `reset_settings` can be enabled as a Cargo feature to rewrite NVS
-with default config during boot.
-
-### Temperature Measurement
-
-Each configured GPIO pin is scanned for DS18B20 devices on its OneWire bus at startup.
-The current implementation uses Espressif's `onewire_bus` ESP-IDF component with a small
-local wrapper in `src/rmt_ow.rs`, so bus timing is handled by the ESP32 RMT peripheral
-instead of bit-banged software delays. During polling (`measure.rs`), sensors are read at
-12-bit resolution with configurable retries (default 5) to handle occasional read/CRC
-failures. The local wrapper exists so the native 1-Wire pull-up flag can be enabled
-explicitly.
-
-Each cycle replaces the reading snapshot by sensor ROM and GPIO. A failing sensor or bus
-does not stop other measurements; failed readings become unavailable. The boot inventory
-remains available to HTTP and ESPHome clients during conversion and read retries.
-
-### HTTP API
-
-The Axum web server (`apiserver.rs`) provides:
-
-- `GET /` — HTML dashboard rendered from an Askama template (`templates/index.html.ask`),
-  with embedded JavaScript (`static/form.js`) and stylesheet (`static/index.css`)
-- `GET /favicon.ico` — embedded favicon
-- `GET /form.js` — embedded JavaScript for UI polling/form submissions
-- `GET /index.css` — embedded stylesheet for the web UI
-- `GET /sensors` — JSON inventory of DS18B20 sensors detected at boot
-- `GET /temp` — JSON object with current sensor readings and metadata (invalid values filtered out)
-- `GET /uptime` — JSON uptime in seconds and human-readable string
-- `GET /config` / `POST /config` — read or update device configuration (POST triggers reboot)
-- `GET /reset_config` — restore factory defaults and reboot
-- `POST /fw` — OTA firmware update: provide an HTTP URL to a firmware binary,
-  which is streamed directly into the inactive OTA partition and activated on reboot
-
-Static assets (favicon, JavaScript, CSS) are gzip-compressed by `build.rs` and embedded in the
-binary via `include_bytes!`; handlers return them with `Content-Encoding: gzip`.
-
-The index page includes an **OTA details** panel populated from `OtaDetails` in runtime state.
-It shows the application's ESP-IDF version and rollback build setting, the installed primary
-bootloader's version, ESP-IDF version, build date/time and security version, plus the running,
-next-boot and update-target slot states, capacities and offsets. These details are captured at
-startup; the initial image state is preserved before the existing application-validation call.
-Bootloader rollback support is confirmed only when pending verification was observed at boot;
-otherwise it is unknown, since bootloader metadata does not contain that setting. Missing or
-unreadable bootloader metadata is displayed as unavailable and does not prevent startup.
-
-### MQTT Publishing
-
-When enabled in config, `mqtt.rs` connects to the configured broker and publishes JSON messages
-on each sensor poll cycle:
-
-- `{topic}/uptime` → `{ "uptime": <seconds> }`
-- `{topic}/{sensor_id}` → `{ "temperature": <value> }`
-
-Uses QoS AtLeastOnce with a 25-second keep-alive interval.
-
-MQTT is disabled in AP mode.
-
-### ESPHome Native API
-
-When `esphome_enable` is set in config, `esphome_api.rs` listens on TCP port 6053 after WiFi is up.
-It implements the unencrypted ESPHome native API framing needed for discovery/listing and state
-subscriptions. Exposed entities are:
-
-- `uptime` sensor in seconds
-- `last_update` text sensor
-- one temperature sensor per DS18B20 device detected at boot
-
-ESPHome API serving is disabled in AP mode.
-
-Frame reads retain partial data across poll timeouts. The API limits clients to four,
-incoming payloads to 4096 bytes, partial frames to 15 seconds, writes to 10 seconds and
-idle clients to 90 seconds. Duplicate ROM addresses advertise one entity, preserving
-existing Home Assistant entity keys.
-
-### WiFi Management
-
-`wifi.rs` supports station mode with WPA2 Personal, WPA2 Enterprise, or open networks, plus open
-AP mode for initial/manual configuration. Static IP or DHCP can be configured for station mode.
-The device ID is derived from the WiFi MAC address (`esp32temp-XXXXXXXXXXXX`). On initial station
-connection failure, the device reboots. Association and IP acquisition have bounded waits;
-IP acquisition allows 30 seconds. Later failures retry after five seconds, resetting a
-station left associated after a DHCP timeout. Every reconnection refreshes cached IP,
-gateway and interface state. Disconnect events increment a generation counter so a
-ping failure cannot reboot a device whose network changed during the check.
-
-### OTA Firmware Updates
-
-The flash is partitioned with two OTA app slots (each ~2 MB) defined in `partitions.csv`.
-On boot, the running slot is marked valid. A new firmware image can be flashed via
-`POST /fw` with an HTTP URL — it is streamed into the inactive slot using `EspOta`,
-and the device reboots into it. The normal application build has rollback disabled;
-the installed bootloader's setting is independent and may be unknown. Startup still
-immediately marks the running slot valid. Automatic health-based fallback is not implemented.
-
-An opt-in diagnostic image can test the installed bootloader's verification transition
-and, after observing support, intentionally withhold confirmation to test actual fallback.
-Build it with `./make_ota_probe_image c3` or `./make_ota_probe_image wroom32`. Follow the
-[controlled rollback test procedure](OTA_ROLLBACK_TEST.md) using OTA only, preserving the
-installed bootloader and the previous normal firmware. Normal builds exclude its test route.
-
-HTTP request bodies are limited to 8 KiB. Firmware downloads have a 30-second HTTP I/O
-timeout and a five-minute transfer deadline (a pending read can take up to the I/O timeout).
-Declared and streamed sizes are checked against the inactive slot, and truncated or invalid
-images fail before activation. Failed updates abort without scheduling a reboot. Successful
-config saves and updates return JSON and schedule a reboot after two seconds. Concurrent
-configuration changes and firmware updates receive HTTP 409 until the operation fails or
-the device restarts. Cancelling an HTTP request does not cancel an active flash operation.
-
-### Factory Reset
-
-Holding the reset button for approximately 5 seconds (9 half-second countdown ticks) triggers a
-factory reset: default config is written to NVS, any one-shot AP request is cleared, and the device
-reboots. A short press while running in station mode stores a one-shot AP-mode request and reboots
-for manual configuration. The reset GPIO is `GPIO9` for `esp32-c3` builds and `GPIO0` for
-`esp-wroom-32` builds.
-
-## Validation
-
-Host regression tests cover fragmented ESPHome frames, cancellation and deadlines,
-varint overflow, firmware transfer failures and OTA image-size checks:
-
-```bash
-cargo +stable test --locked --manifest-path tests/host/Cargo.toml --target x86_64-unknown-linux-gnu
-python3 -B -m unittest discover -s tests -p 'test_*.py'
-```
-
-For firmware changes, run `cargo check`, `cargo clippy --all-targets -- -D warnings` and
-`cargo build -r` for C3, then the equivalent commands with `MCU=esp32`, `cargo +esp`,
-`--target xtensa-esp32-espidf --no-default-features --features=esp-wroom-32` for WROOM32.
-
-Hardware validation remains necessary on both targets:
-
-- DHCP and static-IP disconnect/reconnect, IP/gateway refresh and guarded ping recovery.
-- NTP unavailable at boot, followed by recovery and timestamped measurements.
-- Multiple sensors/buses with one sensor disconnected; verify HTTP, MQTT and ESPHome results.
-- AP configuration, short button press, long-press reset and persistent settings after reboot.
-- ESPHome discovery/subscription, stalled clients, and MQTT broker outage/recovery.
-- OTA from existing firmware into each slot, then a second update into the other slot.
-- OTA failures: HTTP 404, interrupted download, oversized image, wrong chip and invalid image;
-  verify the old firmware keeps running and errors reach the browser.
+| File                          | Purpose                                                    |
+|-------------------------------|------------------------------------------------------------|
+| `src/decoder.rs`              | Pulses to readings                                         |
+| `src/ds18b20.rs`              | DS18B20 data format                                        |
+| `src/sensor.rs`               | Sensor IDs and what all sensors have in common             |
+| `src/registry.rs`             | What was heard, and the latest reading of each sensor      |
+| `src/settings.rs`             | Settings, their validation and the admin token             |
+| `src/publish.rs`              | MQTT topics and Home Assistant discovery                   |
+| `src/esphome.rs`              | ESPHome native API protocol                                |
+| `src/device/app.rs`           | State shared by the tasks, and settings in flash           |
+| `src/device/board.rs`         | Pins of the supported boards                               |
+| `src/device/wired.rs`         | Reads the DS18B20; `onewire.rs` wraps ESP-IDF's driver     |
+| `src/device/edges.rs`         | Timestamps GDO0 edges in an ESP-IDF interrupt handler      |
+| `src/device/radio.rs`         | CC1101 registers, tuning and RSSI                          |
+| `src/device/snooper.rs`       | Receive loop and its modes                                 |
+| `src/device/console.rs`       | Keys and settings over USB serial                          |
+| `src/device/wifi.rs`          | Station, setup network, clock and mDNS                     |
+| `src/device/http.rs`          | Web pages and REST API                                     |
+| `src/device/mqtt.rs`          | MQTT sessions; `mqtt_client.rs` wraps ESP-IDF's client     |
+| `src/device/esphome.rs`       | ESPHome connections                                        |
+| `src/device/update.rs`        | Firmware updates over the network                          |
+| `src/device/panel.rs`         | LED and BOOT button                                        |
+| `web/`                        | The web page, compressed into the firmware                 |
