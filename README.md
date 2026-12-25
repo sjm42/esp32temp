@@ -112,7 +112,7 @@ Send a single key over the USB serial port. The firmware starts in decode mode.
 |-----|-------------------------------------------------------------------------------|
 | `d` | Decode: one summary and one verdict per burst                                 |
 | `r` | Raw: pulse/gap lengths in us of each burst, one line per packet, then decode  |
-| `u` | Unfiltered: every span including noise, at most 400 per second                |
+| `u` | Unfiltered: every span including noise, and decoding goes on               |
 | `s` | Scan: peak RSSI in 36 steps over 433.05-434.79 MHz, reported every 10 s       |
 | `?` | Show the mode and the keys                                                    |
 

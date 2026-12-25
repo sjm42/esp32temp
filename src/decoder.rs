@@ -4,8 +4,6 @@
 
 use std::fmt;
 
-/// Spans shorter than this are receiver noise and are merged into their neighbour.
-pub const GLITCH_US: u32 = 120;
 /// Fewer bits than this is noise that happened to look like data.
 pub const MIN_BITS: u32 = 12;
 /// The Auriol 4-LD5210 sends one more bit after these. Its meaning is unknown.
@@ -26,25 +24,62 @@ pub struct Span {
     pub us: u32,
 }
 
-/// Merges glitches and repeated levels. Holds back one span.
+/// Removes short false pulses and dropouts: a sliding average over the last 400 us with hysteresis.
+///
+/// A weak signal has false pulses of up to some 160 us in its gaps. It takes a high level for 70 % of the window to start a
+/// pulse and a low one for half of it to end the pulse, so pulses come out some 80 us short and gaps that much longer.
 #[derive(Default)]
 pub struct Deglitch {
-    held: Option<Span>,
+    /// The latest samples, the newest in bit 0.
+    window: u32,
+    /// Time not sampled yet, less than one sample.
+    rest_us: u32,
+    high: bool,
+    /// Time since the output last changed.
+    us: u32,
 }
 
 impl Deglitch {
+    const SAMPLE_US: u32 = 20;
+    const SAMPLES: u32 = 20;
+    const FULL: u32 = (1 << Self::SAMPLES) - 1;
+    const RISE: u32 = Self::SAMPLES * 7 / 10;
+    const FALL: u32 = Self::SAMPLES / 2;
+
+    /// Returns the span that ended, if any. One level cannot change the output more than once.
     pub fn push(&mut self, span: Span) -> Option<Span> {
-        match &mut self.held {
-            Some(held) if held.high == span.high || span.us < GLITCH_US => {
-                held.us = held.us.saturating_add(span.us);
-                None
+        let time = self.rest_us.saturating_add(span.us);
+        self.rest_us = time % Self::SAMPLE_US;
+        let samples = time / Self::SAMPLE_US;
+        self.us = self.us.saturating_add(samples * Self::SAMPLE_US);
+        let mut ended = None;
+        // Once the window is full of one level, more of it changes nothing.
+        for n in 1..=samples.min(Self::SAMPLES) {
+            self.window = (self.window << 1 | u32::from(span.high)) & Self::FULL;
+            let highs = self.window.count_ones();
+            let high = if self.high {
+                highs > Self::FALL
+            } else {
+                highs >= Self::RISE
+            };
+            if high != self.high {
+                let since = (samples - n) * Self::SAMPLE_US;
+                ended = Some(Span {
+                    high: self.high,
+                    us: self.us - since,
+                });
+                (self.high, self.us) = (high, since);
             }
-            _ => self.held.replace(span),
         }
+        ended
     }
 
     pub fn flush(&mut self) -> Option<Span> {
-        self.held.take()
+        let last = std::mem::take(self);
+        (last.us > 0).then_some(Span {
+            high: last.high,
+            us: last.us,
+        })
     }
 }
 
@@ -404,6 +439,37 @@ mod tests {
             spans.extend([span(s.high, half), span(!s.high, 30), span(s.high, s.us - half - 30)]);
         }
         assert_eq!(decode(&spans)[0].best(), Some((VECTOR, 3)));
+    }
+
+    /// As received from a weak sensor: false pulses in every gap, and dropouts in the pulses.
+    #[test]
+    fn false_pulses_in_the_gaps_do_not_split_packets() {
+        let mut spans = Vec::new();
+        for s in transmit(CAPTURED, 11) {
+            if s.high {
+                spans.extend([span(true, 200), span(false, 80), span(true, 260)]);
+            } else {
+                spans.extend([
+                    span(false, s.us - 700),
+                    span(true, 160),
+                    span(false, 290),
+                    span(true, 53),
+                    span(false, 197),
+                ]);
+            }
+        }
+        assert_eq!(decode(&spans)[0].best(), Some((CAPTURED, 11)));
+    }
+
+    #[test]
+    fn clean_pulses_keep_their_length() {
+        let mut deglitch = Deglitch::default();
+        let spans: Vec<_> = transmit(VECTOR, 2).iter().filter_map(|s| deglitch.push(*s)).collect();
+        assert!(spans.len() > 140);
+        for (got, sent) in spans[1..].iter().zip(transmit(VECTOR, 2)) {
+            assert_eq!(got.high, sent.high);
+            assert!(got.us.abs_diff(sent.us) <= 100, "{got:?} {sent:?}");
+        }
     }
 
     #[test]

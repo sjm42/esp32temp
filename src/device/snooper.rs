@@ -31,8 +31,8 @@ const SCAN_REPORT: Duration = Duration::from_secs(10);
 const STATUS_EVERY: Duration = Duration::from_secs(30);
 /// No edges for this long: nothing more belongs to the current burst.
 const QUIET: Duration = Duration::from_millis(300);
-/// Unfiltered spans printed per second. Noise makes far more than anyone can read.
-const UNFILTERED_PER_S: usize = 400;
+/// Unfiltered spans printed per second. Enough for a whole transmission with noise in it.
+const UNFILTERED_PER_S: usize = 4000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -159,7 +159,8 @@ impl<'a> Snooper<'a> {
             self.last_edge = Instant::now();
             if self.mode == Mode::Unfiltered {
                 self.print_unfiltered(span);
-            } else if let Some(span) = self.deglitch.push(span) {
+            }
+            if let Some(span) = self.deglitch.push(span) {
                 self.handle(span);
             }
         }
@@ -194,7 +195,7 @@ impl<'a> Snooper<'a> {
         let Some((bits, repeats)) = burst.best() else { return };
         let peak = std::mem::replace(&mut self.peak_dbm, i16::MIN);
         // Noise now and then looks like one short packet. It is only worth a line in raw mode.
-        if repeats < 2 && !matches!(bits.len, 36 | 37) && self.mode == Mode::Decode {
+        if repeats < 2 && !matches!(bits.len, 36 | 37) && self.mode != Mode::Raw {
             return;
         }
         let reception = Reception {
