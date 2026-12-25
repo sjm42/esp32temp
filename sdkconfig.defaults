@@ -1,21 +1,34 @@
-# Set to VERBOSE to debug issues if things aren't working properly... for your
-# application you probably want INFO.
-# CONFIG_LOG_DEFAULT_LEVEL_VERBOSE=y
-CONFIG_LOG_DEFAULT_LEVEL_INFO=y
-CONFIG_LOG_MAXIMUM_EQUALS_DEFAULT=y
-CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
-CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
-
-# Application OTA diagnostics do not enable bootloader rollback.
-CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=n
-
-
-# The tokio runtime and typical programs built with it need quite a bit of
-# stack space, but the good news is that you don't need many pthreads for
-# a complete application.
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=20480
-CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096
-
-# Use this to set FreeRTOS kernel tick frequency to 1000 Hz (100 Hz by default).
-# This allows to use 1 ms granuality for thread sleeps (10 ms by default).
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# The main task only starts the others.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 CONFIG_FREERTOS_HZ=1000
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+# The mode keys arrive over the USB port, so it has to be the primary console (the default is UART0).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# A new image that never gets as far as serving its settings page is rolled back at the next restart.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+CONFIG_LWIP_MAX_SOCKETS=16
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
+CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=y
+# Check certificate validity dates, which ESP-IDF ignores by default. MQTT over TLS waits for the clock.
+CONFIG_MBEDTLS_HAVE_TIME_DATE=y
+# Lets a setting turn off the certificate check. It applies only to connections made with no trusted certificates
+# at all, and mqtt.rs always gives some unless that setting is off.
+CONFIG_ESP_TLS_INSECURE=y
+CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y
+
+# RAM. The ESP32-C3 has no more than its 400 KB, and a TLS 1.3 session next to web requests used it up.
+# Instruction RAM is taken from the same memory: run from flash what does not need to be fast.
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_HEAP_PLACE_FUNCTION_INTO_FLASH=y
+CONFIG_SPI_FLASH_ROM_IMPL=y
+CONFIG_SPI_MASTER_ISR_IN_IRAM=n
+CONFIG_SPI_SLAVE_ISR_IN_IRAM=n
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=6
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
+# TLS buffers exist only while data is sent or received.
+CONFIG_MBEDTLS_DYNAMIC_BUFFER=y

@@ -1,0 +1,186 @@
+//! State shared by the tasks.
+
+use std::{
+    net::Ipv4Addr,
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed},
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use esp_idf_svc::nvs::{EspCustomNvs, EspCustomNvsPartition};
+use esp_idf_sys as sys;
+use esp32auriol::{
+    esphome::View,
+    registry::Registry,
+    settings::{Effect, MAX_JSON, Settings},
+};
+use log::{info, warn};
+
+const SETTINGS_KEY: &str = "settings";
+const SETUP_KEY: &str = "setup_once";
+
+pub struct App {
+    /// Last three bytes of the MAC address in hex.
+    pub id: String,
+    pub mac: String,
+    store: Mutex<EspCustomNvs>,
+    settings: Mutex<Settings>,
+    registry: Mutex<Registry>,
+    address: Mutex<Option<Ipv4Addr>>,
+    pub wifi_dbm: AtomicI32,
+    /// The setup access point is on.
+    pub setup: AtomicBool,
+    pub mqtt_online: AtomicBool,
+    /// The MQTT settings changed: end the session and start with the new ones.
+    pub mqtt_changed: AtomicBool,
+    pub esphome_clients: AtomicU32,
+    pub updating: AtomicBool,
+    /// Uptime in seconds at which to restart; 0: not planned.
+    restart_at: AtomicU32,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn uptime_s() -> u64 {
+    (unsafe { sys::esp_timer_get_time() } / 1_000_000) as u64
+}
+
+/// Unix time once NTP has set the clock.
+pub fn utc() -> Option<u64> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    (now > 1_750_000_000).then_some(now)
+}
+
+impl App {
+    pub fn new() -> anyhow::Result<Self> {
+        let store = EspCustomNvs::new(EspCustomNvsPartition::take("settings")?, "auriol", true)?;
+        let mut buffer = vec![0; MAX_JSON];
+        let settings = match store.get_blob(SETTINGS_KEY, &mut buffer)? {
+            None => {
+                info!("No settings stored, using defaults");
+                Settings::default()
+            }
+            Some(json) => serde_json::from_slice(json).unwrap_or_else(|e| {
+                // Without the network password the device then opens its setup network.
+                warn!("Stored settings are unreadable, using defaults: {e}");
+                Settings::default()
+            }),
+        };
+        let mut mac = [0; 6];
+        sys::esp!(unsafe { sys::esp_efuse_mac_get_default(mac.as_mut_ptr()) })?;
+        let hex: Vec<_> = mac.iter().map(|b| format!("{b:02X}")).collect();
+        Ok(Self {
+            id: hex[3..].concat().to_lowercase(),
+            mac: hex.join(":"),
+            store: Mutex::new(store),
+            settings: Mutex::new(settings),
+            registry: Mutex::default(),
+            address: Mutex::default(),
+            wifi_dbm: AtomicI32::new(0),
+            setup: AtomicBool::new(false),
+            mqtt_online: AtomicBool::new(false),
+            mqtt_changed: AtomicBool::new(false),
+            esphome_clients: AtomicU32::new(0),
+            updating: AtomicBool::new(false),
+            restart_at: AtomicU32::new(0),
+        })
+    }
+
+    pub fn settings(&self) -> Settings {
+        lock(&self.settings).clone()
+    }
+
+    pub fn with_settings<T>(&self, read: impl FnOnce(&Settings) -> T) -> T {
+        read(&lock(&self.settings))
+    }
+
+    /// Lock order: settings before registry.
+    pub fn with_registry<T>(&self, work: impl FnOnce(&mut Registry, &Settings) -> T) -> T {
+        let settings = lock(&self.settings);
+        work(&mut lock(&self.registry), &settings)
+    }
+
+    pub fn hostname(&self) -> String {
+        self.with_settings(|s| {
+            if s.hostname.is_empty() {
+                format!("auriol-{}", self.id)
+            } else {
+                s.hostname.clone()
+            }
+        })
+    }
+
+    pub fn address(&self) -> Option<Ipv4Addr> {
+        *lock(&self.address)
+    }
+
+    pub fn set_address(&self, address: Option<Ipv4Addr>) {
+        *lock(&self.address) = address;
+    }
+
+    /// Applies and stores a JSON patch. An error message is for the user.
+    pub fn change_settings(&self, patch: &[u8]) -> Result<Effect, String> {
+        let mut current = lock(&self.settings);
+        let new = current.patched(patch)?;
+        let effect = current.effect(&new);
+        if *current != new {
+            let json = serde_json::to_vec(&new).map_err(|e| e.to_string())?;
+            if json.len() > MAX_JSON {
+                return Err("The settings are too large to store".into());
+            }
+            lock(&self.store)
+                .set_blob(SETTINGS_KEY, &json)
+                .map_err(|e| format!("The settings could not be stored: {e}"))?;
+            *current = new;
+        }
+        drop(current);
+        if effect.mqtt {
+            self.mqtt_changed.store(true, Relaxed);
+        }
+        if effect.restart {
+            self.restart_in(2);
+        }
+        Ok(effect)
+    }
+
+    pub fn factory_reset(&self) -> anyhow::Result<()> {
+        lock(&self.store).remove(SETTINGS_KEY)?;
+        self.restart_in(2);
+        Ok(())
+    }
+
+    /// Open the setup network after the next restart, whatever the settings.
+    pub fn request_setup(&self) -> anyhow::Result<()> {
+        lock(&self.store).set_u8(SETUP_KEY, 1)?;
+        self.restart_in(0);
+        Ok(())
+    }
+
+    pub fn take_setup_request(&self) -> bool {
+        lock(&self.store).remove(SETUP_KEY).unwrap_or(false)
+    }
+
+    pub fn restart_in(&self, seconds: u32) {
+        self.restart_at.store(uptime_s() as u32 + seconds.max(1), Relaxed);
+    }
+
+    pub fn restart_due(&self) -> bool {
+        let at = self.restart_at.load(Relaxed);
+        at != 0 && uptime_s() as u32 >= at
+    }
+
+    pub fn view(&self) -> View {
+        View {
+            name: self.hostname(),
+            friendly_name: format!("Auriol receiver {}", self.id),
+            mac: self.mac.clone(),
+            uptime_s: uptime_s(),
+            wifi_dbm: Some(self.wifi_dbm.load(Relaxed)).filter(|dbm| *dbm != 0),
+            sensors: self.with_registry(|r, s| r.published(s, uptime_s())),
+        }
+    }
+}

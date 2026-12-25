@@ -1,7 +1,0 @@
-#!/bin/sh
-set -e
-set -x
-MCU=esp32c3 cargo build -r --target riscv32imc-esp-espidf
-espflash save-image --chip esp32c3 --partition-table ./partitions.csv ./target/riscv32imc-esp-espidf/release/esp32temp firmware-c3.bin
-python3 ./check_ota_size.py firmware-c3.bin ./partitions.csv
-# EOF
