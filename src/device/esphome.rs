@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use esp32auriol::esphome::Session;
+use esp32temp::esphome::Session;
 use log::{info, warn};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

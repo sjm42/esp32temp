@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>esp32auriol</title>
+  <title>esp32temp</title>
   <link rel="icon" type="image/svg+xml" href="/logo.svg">
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" defer></script>
@@ -13,7 +13,7 @@
     <header class="masthead">
       <a class="brand" href="/" data-tab-link="overview">
         <img src="/logo.svg" alt="" width="48" height="48">
-        <span><b>esp32auriol</b><small id="device">433 MHz thermometer receiver</small></span>
+        <span><b>esp32temp</b><small id="device">Wired and wireless thermometers</small></span>
       </a>
       <div class="session">
         <div class="badges" role="status" aria-live="polite">
@@ -47,15 +47,15 @@
           <p id="noSensorsText"></p>
         </article>
         <article class="panel">
-          <h2>Receiver</h2>
+          <h2>Device</h2>
           <dl class="facts" id="facts"></dl>
         </article>
       </section>
 
       <section id="listen" hidden>
         <h1>Listen</h1>
-        <p>Everything the receiver hears, whether or not it is passed on. Sensors send about once a minute.</p>
-        <p class="panel" id="heardEmpty">Listening. Nothing heard since the receiver started.</p>
+        <p>Everything the radio hears, whether or not it is passed on. Sensors send about once a minute.</p>
+        <p class="panel" id="heardEmpty"></p>
         <div id="heard"></div>
       </section>
 
@@ -63,18 +63,33 @@
         <h1>Settings</h1>
         <form id="config" autocomplete="off">
           <article class="panel">
-            <h2>Sensors</h2>
+            <h2>Wireless sensors</h2>
+            <label class="choice"><input type="checkbox" id="radio"> A CC1101 radio is connected</label>
+            <p class="hint">Without one, turn this off: its pins can then be used for wired sensors.</p>
             <label class="choice"><input type="radio" name="accept" id="accept_any"> Accept any sensor heard</label>
             <label class="choice"><input type="radio" name="accept" id="accept_listed"> Accept only the sensors
-              listed below</label>
+              named below</label>
             <p class="hint">Accepted sensors appear on the overview and are passed on to MQTT and ESPHome. A neighbour's
-              sensor may be heard too, so listing yours is safer.</p>
+              sensor may be heard too, so naming yours is safer.</p>
+          </article>
+
+          <article class="panel">
+            <h2>Wired sensors</h2>
+            <p>DS18B20 sensors on <span id="wiredPins"></span> are found by themselves and always accepted.</p>
+            <div class="grid">
+              <label>Seconds between readings<input type="number" id="wired_interval_s" min="1" max="86400" required></label>
+              <label>Retries after a failed reading<input type="number" id="wired_retries" min="0" max="20" required></label>
+            </div>
+          </article>
+
+          <article class="panel">
+            <h2>Names</h2>
             <table id="sensorTable" hidden>
               <thead><tr><th>ID</th><th>Name</th><th></th></tr></thead>
               <tbody id="sensorRows"></tbody>
             </table>
             <button type="button" id="addSensor">Add a sensor</button>
-            <p class="hint">The ID is two hex digits. The Listen page shows it and can add a sensor for you.</p>
+            <p class="hint">The overview shows the ID of each sensor. The Listen page can add a wireless one for you.</p>
           </article>
 
           <article class="panel">
@@ -143,7 +158,7 @@
 
           <div class="row">
             <button class="primary" type="submit" id="save">Save settings</button>
-            <small>Changes to Wi-Fi, ESPHome, hostname or NTP restart the receiver.</small>
+            <small>Changes to the radio, Wi-Fi, ESPHome, hostname or NTP restart the device.</small>
           </div>
         </form>
       </section>
@@ -152,21 +167,26 @@
         <h1>Maintenance</h1>
         <article class="panel">
           <h2>Firmware update</h2>
-          <p>Upload an image made with <code>./make_ota_image</code>. The receiver checks it, restarts into it, and
+          <p>Upload an image made with <code>./make_ota_image</code>. The device checks it, restarts into it, and
             returns to the current version if the new one does not start.</p>
           <form id="update">
             <label>Firmware image<input type="file" id="file" accept=".bin" required></label>
             <progress id="progress" max="100" value="0" hidden></progress>
             <button type="submit" class="primary" id="upload">Update</button>
           </form>
+          <form id="updateUrl">
+            <label>Or let the device download it<input type="url" id="firmwareUrl" maxlength="512" required
+              pattern="https?://.+" placeholder="http://server.example/esp32temp.bin" spellcheck="false"></label>
+            <button type="submit" id="download">Download and update</button>
+          </form>
         </article>
         <article class="panel">
           <h2>Restart</h2>
-          <button type="button" id="restart">Restart the receiver</button>
+          <button type="button" id="restart">Restart the device</button>
         </article>
         <article class="panel danger">
           <h2>Factory reset</h2>
-          <p>Erases all settings, the Wi-Fi password and the admin token included. The receiver then opens its setup
+          <p>Erases all settings, the Wi-Fi password and the admin token included. The device then opens its setup
             network. Holding the BOOT button for 5 seconds does the same.</p>
           <form class="row" id="reset">
             <input id="resetConfirm" placeholder="Type the device ID" aria-label="Device ID to confirm" required>

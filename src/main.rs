@@ -1,4 +1,4 @@
-//! Receiver for Auriol 433 MHz temperature sensors: ESP32-C3 + CC1101.
+//! Temperatures from wired DS18B20 and wireless 433 MHz sensors.
 
 #[cfg(target_os = "espidf")]
 mod device;
@@ -23,5 +23,5 @@ fn main() {
 
 #[cfg(not(target_os = "espidf"))]
 fn main() {
-    println!("This firmware runs on an ESP32-C3. On the host, run ./test.");
+    println!("This firmware runs on an ESP32. On the host, run ./test.");
 }

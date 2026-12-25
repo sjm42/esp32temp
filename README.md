@@ -1,54 +1,70 @@
-# esp32auriol
+# esp32temp
 
-A receiver for the Auriol 4-LD5210 temperature and humidity sensor, running on an ESP32-C3 with a CC1101 433 MHz radio.
-Readings are available on a web page, over a REST API, by MQTT (plain or TLS 1.3) with Home Assistant discovery, and
-over the ESPHome native API. It only receives. What it hears is also printed over USB serial:
+Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
 
-```
-burst: 11/11 packets match, 37 bits 0x11701E3E42 1000101110000000111100011111001000010, peak -44 dBm, 57.0 s after the previous
-ACCEPTED id 0x8B ch 1 temp 24.1 C humidity 33 % battery OK button 0 trailing 0
-```
+- **DS18B20** 1-Wire sensors on any free pin
+- **Auriol 4-LD5210** temperature and humidity sensors, received with a CC1101 433 MHz radio
+
+Both are optional. Readings are available on a web page, over a REST API, by MQTT (plain or TLS 1.3) with Home Assistant
+discovery, and over the ESPHome native API.
+
+Version 3 joins two projects: esp32temp 2 for the wired sensors, and esp32auriol for the radio and everything else.
 
 ## Hardware
 
-WeAct ESP32-C3 board with 4 MB flash and a 433 MHz CC1101 module, wired as in esp32multical21:
+A board with 4 MB flash:
 
-| Pin    | Function                  |
-|--------|---------------------------|
-| GPIO4  | SPI SCK                   |
-| GPIO5  | SPI MISO                  |
-| GPIO6  | SPI MOSI                  |
-| GPIO7  | SPI CS (CC1101)           |
-| GPIO10 | CC1101 GDO0, received data |
+| Function                  | ESP32-C3 (WeAct) | ESP-WROOM-32 (not tested yet) |
+|---------------------------|------------------|-------------------------------|
+| Radio: SPI SCK            | GPIO4            | GPIO18                        |
+| Radio: SPI MISO           | GPIO5            | GPIO19                        |
+| Radio: SPI MOSI           | GPIO6            | GPIO23                        |
+| Radio: SPI CS             | GPIO7            | GPIO5                         |
+| Radio: GDO0, received data | GPIO10          | GPIO4                         |
+| DS18B20                   | GPIO0-3          | GPIO21, 22, 25-27, 32, 33     |
+| DS18B20, only without a radio | GPIO4-7, 10  | GPIO4, 18, 19, 23             |
+| Button                    | GPIO9 (BOOT)     | GPIO0 (BOOT)                  |
+| LED                       | GPIO8, on when low | GPIO2, on when high         |
 
-GDO2 is not connected. The LED on GPIO8 is on in the setup network and flashes for each accepted reading.
+The radio is a 433 MHz CC1101 module wired as in esp32multical21; its GDO2 is not connected. **Without one, turn the radio
+off in the settings**: until then its pins are driven as an SPI bus and are not searched for DS18B20 sensors.
 
-The BOOT button on GPIO9: a short press restarts into the setup network with the settings kept, and holding it for 5 s
-erases the settings.
+Connect 4.7 kOhm from the data wire to 3.3 V, as the DS18B20 requires. The pin's internal pull-up is on too, but is weak.
+Sensors are found when they are connected, without a restart.
+
+The LED is on in the setup network and flashes for each reading.
+
+A short press of the button restarts into the setup network with the settings kept. Holding it for 5 s erases the settings.
 
 ## First use
 
-1. Without Wi-Fi settings the receiver opens the network `auriol-setup-<id>`, password `auriolsetup`. Join it and open
+1. Without Wi-Fi settings the device opens the network `esp32temp-setup-<id>`, password `esp32temp`. Join it and open
    <http://10.42.42.1/>.
-2. In Settings, set an admin token and the Wi-Fi network. Readings are open to everyone on the network; the token is
-   needed for settings, updates and restarts. The web page is not encrypted, so neither is the token.
-3. On the network, open `http://auriol-<id>.local/` or its address. Listen shows everything heard, and "Add this sensor"
-   stores its ID. Then choose in Settings whether to accept any sensor or only the listed ones.
+2. In Settings, set an admin token and the Wi-Fi network, and whether a radio is connected. Readings are open to everyone
+   on the network; the token is needed for settings, updates and restarts. The web page is not encrypted, so neither is
+   the token.
+3. On the network, open `http://esp32temp-<id>.local/` or its address. Wired sensors appear by themselves. Listen shows
+   everything heard by radio, and "Add this sensor" gives a sensor a name. Then choose in Settings whether to accept any
+   wireless sensor or only the named ones.
 
 Settings can also be sent over USB serial as one line of JSON, in the form `PATCH /api/v1/settings` takes. No token is
 needed there.
+
+If `WIFI_SSID` and `WIFI_PASS` are set in the environment of the build, a device without settings joins that network. Such
+an image contains the password. To set the admin token on the device, use the setup network (press the button) or USB.
 
 ## REST API
 
 | Request                         | Token | Purpose                                                              |
 |---------------------------------|-------|----------------------------------------------------------------------|
-| `GET /api/v1/status`            |       | Firmware, Wi-Fi, MQTT, ESPHome and memory                            |
+| `GET /api/v1/status`            |       | Firmware, radio, Wi-Fi, MQTT, ESPHome and memory                     |
 | `GET /api/v1/sensors`           |       | The latest reading of each accepted sensor                           |
-| `GET /api/v1/sensors/8B`        |       | One of them                                                          |
+| `GET /api/v1/sensors/auriol-8B` |       | One of them                                                          |
 | `GET /api/v1/heard?since=<n>`   |       | The latest packets heard, accepted or not                            |
 | `GET /api/v1/settings`          | yes   | Settings without secrets                                             |
-| `PATCH /api/v1/settings`        | yes   | Changes what is named; the reply says whether the receiver restarts  |
+| `PATCH /api/v1/settings`        | yes   | Changes what is named; the reply says whether the device restarts    |
 | `POST /api/v1/firmware`         | yes   | An image as the raw body                                             |
+| `POST /api/v1/firmware/url`     | yes   | `{"url": "http://..."}`: downloads the image                         |
 | `POST /api/v1/restart`          | yes   |                                                                      |
 | `POST /api/v1/factory-reset`    | yes   | Erases the settings                                                  |
 
@@ -57,20 +73,27 @@ Errors are `{"error": "..."}`.
 
 ```sh
 curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-    -d '{"accept_any": false, "sensors": [{"id": "8B", "name": "Freezer"}]}' http://auriol-47b504.local/api/v1/settings
+    -d '{"accept_any": false, "sensors": [{"id": "auriol-8B", "name": "Freezer"}]}' http://esp32temp-47b504.local/api/v1/settings
 ```
 
-A sensor not heard for 10 minutes is offline.
+The ID of a wired sensor is the 16 hex digits of its ROM code, starting with 28. That of a wireless one is its model and
+the ID it sends.
+
+A wireless sensor not heard for 10 minutes is offline, and a wired one after two missed readings.
 
 ## MQTT
 
-All messages are retained. With the topic `auriol`:
+All messages are retained. With the topic `esp32temp`:
 
-| Topic                    | Payload                                                                          |
-|--------------------------|----------------------------------------------------------------------------------|
-| `auriol/status`          | `online` or `offline`: the receiver                                              |
-| `auriol/8B/availability` | `online` or `offline`: the sensor                                                |
-| `auriol/8B/state`        | JSON: `temperature`, `humidity`, `battery_low`, `channel`, `rssi_dbm`, `last_heard` |
+| Topic                              | Payload                                                                   |
+|------------------------------------|---------------------------------------------------------------------------|
+| `esp32temp/status`                 | `online` or `offline`: the device                                         |
+| `esp32temp/uptime`                 | JSON: `uptime` in seconds, once a minute                                  |
+| `esp32temp/auriol-8B`              | JSON: `temperature`, `humidity`, `battery_low`, `channel`, `rssi_dbm`, `last_heard` |
+| `esp32temp/281CB801000000A2`       | JSON: `temperature`, `last_heard`                                         |
+| `esp32temp/<sensor>/availability`  | `online` or `offline`: the sensor                                         |
+
+The topics and fields that version 2 had are the same.
 
 `mqtts://` uses TLS 1.2 or 1.3. The broker's certificate is checked against the public certificate authorities, or against
 the PEM certificate in the settings: a private CA's, or the broker's own if it is self-signed. The certificate must name
@@ -79,8 +102,9 @@ then still encrypted, but anyone able to intercept it can pose as the broker and
 
 ## ESPHome
 
-Add the ESPHome integration in Home Assistant with the receiver's address and port 6053. It is not encrypted. mDNS
-finds the receiver only from its own subnet. With MQTT discovery on as well, Home Assistant shows each sensor twice.
+Add the ESPHome integration in Home Assistant with the device's address and port 6053. It is not encrypted. mDNS
+finds the device only from its own subnet. With MQTT discovery on as well, Home Assistant shows each sensor twice. The
+entities of wired sensors have the same IDs as in version 2.
 
 ## Build, flash, test
 
@@ -88,23 +112,28 @@ The `esp` Rust toolchain, `ldproxy` and `espflash` are needed. The first build d
 
 ```sh
 export ESPFLASH_PORT=/dev/serial/by-id/...
-./flash            # build, then write bootloader, partition table and firmware
-./flash --erase    # the same, but erase the whole chip first
-./test             # tests on the host, no hardware needed
-./make_ota_image   # build an image for an update over the network
+./flash c3              # build, then write bootloader, partition table and firmware
+./flash c3 --erase      # the same, but erase the whole chip first
+./test                  # tests on the host, no hardware needed
+./make_ota_image c3     # build an image for an update over the network
 ```
 
-Upload that image on the Maintenance page. A damaged image, one for other firmware or an older version is refused. A new
-image that restarts before it has joined the network is rolled back.
+`wroom32` instead of `c3` builds for the ESP-WROOM-32.
 
-An image takes 1.80 of the 2.03 MB of a slot. RAM is the tighter limit: some 88 KB is free with MQTT over TLS, and 18 KB
-at the lowest, during an update.
+**A board that ran version 1 or 2 must be flashed over USB with `--erase` once**: the partition table and the settings are
+different.
+
+Upload an image on the Maintenance page, or enter a URL to download it from. A damaged image, one for other firmware or an
+older version is refused. A new image that restarts before it has joined the network is rolled back.
+
+An image takes 1.87 of the 2.03 MB of a slot. RAM is the tighter limit: some 72 KB is free with MQTT over TLS. There is not
+enough for two TLS sessions, so MQTT over TLS pauses during an update.
 
 Dependencies follow the latest releases, except `libc`, held at 0.2.191: 0.2.192 does not build with esp-idf-sys 0.39.0.
-After changing the ESP-IDF components in `Cargo.toml`, also delete `components_esp32c3.lock` and touch
+After changing the ESP-IDF components in `Cargo.toml`, also delete `components_esp32*.lock` and touch
 `sdkconfig.defaults`, or the old versions stay in use.
 
-## Modes
+## Radio modes
 
 Send a single key over the USB serial port. The firmware starts in decode mode.
 
@@ -112,7 +141,7 @@ Send a single key over the USB serial port. The firmware starts in decode mode.
 |-----|-------------------------------------------------------------------------------|
 | `d` | Decode: one summary and one verdict per burst                                 |
 | `r` | Raw: pulse/gap lengths in us of each burst, one line per packet, then decode  |
-| `u` | Unfiltered: every span including noise, and decoding goes on               |
+| `u` | Unfiltered: every span including noise, and decoding goes on                  |
 | `s` | Scan: peak RSSI in 36 steps over 433.05-434.79 MHz, reported every 10 s       |
 | `?` | Show the mode and the keys                                                    |
 
@@ -120,7 +149,7 @@ Every 30 s a status line shows the edge rate, lost edges and peak RSSI. With no 
 some 750 edges/s of noise are normal at a desk. Keep the antenna away from other electronics: moving the receiver lowered
 that peak to -84 dBm or less, and weak packets (-73 dBm) then arrived nearly undamaged.
 
-## Protocol
+## Auriol 4-LD5210 protocol
 
 Found by observing one sensor and comparing with its display.
 
@@ -154,14 +183,19 @@ A reading is accepted if at least 3 packets of a burst are identical, the consta
 | File                          | Purpose                                                    |
 |-------------------------------|------------------------------------------------------------|
 | `src/decoder.rs`              | Pulses to readings                                         |
+| `src/ds18b20.rs`              | DS18B20 data format                                        |
+| `src/sensor.rs`               | Sensor IDs and what all sensors have in common             |
 | `src/registry.rs`             | What was heard, and the latest reading of each sensor      |
 | `src/settings.rs`             | Settings, their validation and the admin token             |
 | `src/publish.rs`              | MQTT topics and Home Assistant discovery                   |
 | `src/esphome.rs`              | ESPHome native API protocol                                |
 | `src/device/app.rs`           | State shared by the tasks, and settings in flash           |
+| `src/device/board.rs`         | Pins of the supported boards                               |
+| `src/device/wired.rs`         | Reads the DS18B20; `onewire.rs` wraps ESP-IDF's driver     |
 | `src/device/edges.rs`         | Timestamps GDO0 edges in an ESP-IDF interrupt handler      |
 | `src/device/radio.rs`         | CC1101 registers, tuning and RSSI                          |
-| `src/device/snooper.rs`       | Receive loop, modes and the serial console                 |
+| `src/device/snooper.rs`       | Receive loop and its modes                                 |
+| `src/device/console.rs`       | Keys and settings over USB serial                          |
 | `src/device/wifi.rs`          | Station, setup network, clock and mDNS                     |
 | `src/device/http.rs`          | Web pages and REST API                                     |
 | `src/device/mqtt.rs`          | MQTT sessions; `mqtt_client.rs` wraps ESP-IDF's client     |

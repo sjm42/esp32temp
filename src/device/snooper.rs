@@ -1,16 +1,15 @@
-//! The receive loop, and a console on the USB port.
+//! The receive loop and its modes.
 
 use std::{
-    sync::Arc,
+    sync::{Arc, mpsc::Receiver},
     thread::sleep,
     time::{Duration, Instant},
 };
 
 use esp_idf_hal::delay::Ets;
-use esp32auriol::{
+use esp32temp::{
     decoder::{Burst, BurstDecoder, Deglitch, RawBurst, Span},
     registry::Reception,
-    settings::MAX_JSON,
 };
 use log::{info, warn};
 
@@ -59,12 +58,12 @@ pub struct Snooper<'a> {
     window: Instant,
     printed: usize,
     last_burst: Option<Instant>,
-    /// A line of settings being typed.
-    line: Vec<u8>,
+    /// Keys typed on the USB console.
+    keys: Receiver<u8>,
 }
 
 impl<'a> Snooper<'a> {
-    pub fn new(app: Arc<App>, radio: Radio<'a>, edges: Edges<'a>) -> Self {
+    pub fn new(app: Arc<App>, radio: Radio<'a>, edges: Edges<'a>, keys: Receiver<u8>) -> Self {
         Self {
             app,
             radio,
@@ -79,7 +78,7 @@ impl<'a> Snooper<'a> {
             window: Instant::now(),
             printed: 0,
             last_burst: None,
-            line: Vec::new(),
+            keys,
         }
     }
 
@@ -112,27 +111,14 @@ impl<'a> Snooper<'a> {
     /// Handles what was typed. Returns whether there was anything.
     fn console(&mut self) -> anyhow::Result<bool> {
         let mut any = false;
-        while let Some(key) = read_key() {
+        while let Ok(key) = self.keys.try_recv() {
             any = true;
-            // Whoever holds the USB cable can replace the firmware anyway, so settings need no token here.
-            if key == b'{' || !self.line.is_empty() {
-                if key != b'\n' && self.line.len() < MAX_JSON {
-                    self.line.push(key);
-                    continue;
-                }
-                match self.app.change_settings(&std::mem::take(&mut self.line)) {
-                    Ok(effect) => info!("Settings stored{}", if effect.restart { ", restarting" } else { "" }),
-                    Err(e) => warn!("Settings not changed: {e}"),
-                }
-                continue;
-            }
             match key {
                 b's' => self.enter(Mode::Scan)?,
                 b'r' => self.enter(Mode::Raw)?,
                 b'u' => self.enter(Mode::Unfiltered)?,
                 b'd' => self.enter(Mode::Decode)?,
                 b'?' => println!("mode {:?}. {HELP}", self.mode),
-                b'\r' | b'\n' => {}
                 _ => println!("{HELP}"),
             }
         }
@@ -281,11 +267,4 @@ impl<'a> Snooper<'a> {
 
 fn scan_hz(step: usize) -> u32 {
     SCAN_FIRST_HZ + (SCAN_LAST_HZ - SCAN_FIRST_HZ) / (SCAN_STEPS as u32 - 1) * step as u32
-}
-
-/// The console does not block: without input, the read fails with EWOULDBLOCK.
-fn read_key() -> Option<u8> {
-    let mut key = 0u8;
-    let n = unsafe { esp_idf_sys::read(0, (&raw mut key).cast(), 1) };
-    (n == 1).then_some(key)
 }

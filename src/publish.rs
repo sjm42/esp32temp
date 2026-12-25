@@ -3,8 +3,9 @@
 use serde_json::{Value, json};
 
 use crate::{
-    registry::{Published, celsius},
+    registry::{Link, Published, measurement_json},
     rfc3339,
+    sensor::SensorId,
 };
 
 const DISCOVERY_PREFIX: &str = "homeassistant";
@@ -17,7 +18,7 @@ pub struct Message {
 
 pub struct Topics<'a> {
     pub root: &'a str,
-    /// Unique per receiver.
+    /// Unique per board.
     pub device: &'a str,
 }
 
@@ -56,25 +57,38 @@ const ENTITIES: [Entity; 5] = [
     ("sensor", "last_heard", "Last heard", "timestamp", "", "", true),
 ];
 
+/// What a kind of sensor has. The wired ones measure only temperature.
+fn entities(id: SensorId) -> impl Iterator<Item = &'static Entity> {
+    ENTITIES
+        .iter()
+        .filter(move |e| !id.wired() || matches!(e.1, "temperature" | "last_heard"))
+}
+
 impl Topics<'_> {
-    /// Whether this receiver is connected. Also the last will.
+    /// Whether this board is connected. Also the last will.
     pub fn status(&self) -> String {
         format!("{}/status", self.root)
     }
 
-    pub fn state(&self, id: u8) -> String {
-        format!("{}/{id:02X}/state", self.root)
+    pub fn uptime(&self) -> String {
+        format!("{}/uptime", self.root)
     }
 
-    pub fn availability(&self, id: u8) -> String {
-        format!("{}/{id:02X}/availability", self.root)
+    /// The same topic for wired sensors as in versions 1 and 2.
+    pub fn state(&self, id: SensorId) -> String {
+        format!("{}/{id}", self.root)
     }
 
-    fn discovery(&self, component: &str, id: u8, key: &str) -> String {
-        format!(
-            "{DISCOVERY_PREFIX}/{component}/auriol_{}_{id:02X}/{key}/config",
-            self.device
-        )
+    pub fn availability(&self, id: SensorId) -> String {
+        format!("{}/{id}/availability", self.root)
+    }
+
+    fn unique(&self, id: SensorId) -> String {
+        format!("esp32temp_{}_{id}", self.device)
+    }
+
+    fn discovery(&self, component: &str, id: SensorId, key: &str) -> String {
+        format!("{DISCOVERY_PREFIX}/{component}/{}/{key}/config", self.unique(id))
     }
 
     /// All messages for a sensor, to be sent retained when they change.
@@ -82,21 +96,17 @@ impl Topics<'_> {
         let id = sensor.id;
         let mut out = Vec::new();
         if discovery {
-            out.extend(ENTITIES.iter().map(|entity| Message {
+            out.extend(entities(id).map(|entity| Message {
                 topic: self.discovery(entity.0, id, entity.1),
                 payload: self.discovery_config(sensor, entity).to_string(),
             }));
         }
         if let Some(s) = &sensor.sensor {
-            let r = &s.reading;
-            let state = json!({
-                "temperature": celsius(r),
-                "humidity": r.humidity,
-                "battery_low": !r.battery_ok,
-                "channel": r.channel,
-                "rssi_dbm": s.dbm,
-                "last_heard": s.utc.map(rfc3339),
-            });
+            let mut state = measurement_json(&s.measured);
+            if let Link::Radio { dbm, .. } = s.link {
+                state["rssi_dbm"] = dbm.into();
+            }
+            state["last_heard"] = s.utc.map(rfc3339).into();
             out.push(Message {
                 topic: self.state(id),
                 payload: state.to_string(),
@@ -110,8 +120,8 @@ impl Topics<'_> {
     }
 
     /// Removes everything retained for a sensor.
-    pub fn removal(&self, id: u8) -> Vec<Message> {
-        let discovery = ENTITIES.iter().map(|e| self.discovery(e.0, id, e.1));
+    pub fn removal(&self, id: SensorId) -> Vec<Message> {
+        let discovery = entities(id).map(|e| self.discovery(e.0, id, e.1));
         discovery
             .chain([self.state(id), self.availability(id)])
             .map(|topic| Message {
@@ -123,7 +133,8 @@ impl Topics<'_> {
 
     fn discovery_config(&self, sensor: &Published, entity: &Entity) -> Value {
         let (component, key, name, class, unit, state_class, diagnostic) = *entity;
-        let unique = format!("auriol_{}_{:02X}", self.device, sensor.id);
+        let unique = self.unique(sensor.id);
+        let (manufacturer, model) = sensor.id.product();
         let mut config = json!({
             "name": name,
             "unique_id": format!("{unique}_{key}"),
@@ -137,10 +148,10 @@ impl Topics<'_> {
             "device": {
                 "identifiers": [unique],
                 "name": sensor.name,
-                "manufacturer": "Auriol",
-                "model": "4-LD5210",
+                "manufacturer": manufacturer,
+                "model": model,
             },
-            "origin": { "name": "esp32auriol", "sw_version": env!("CARGO_PKG_VERSION") },
+            "origin": { "name": "esp32temp", "sw_version": env!("CARGO_PKG_VERSION") },
         });
         // The time last heard stays of interest once the sensor is silent.
         let mut availability = vec![json!({ "topic": self.status() })];
@@ -166,12 +177,15 @@ impl Topics<'_> {
 mod tests {
     use super::*;
     use crate::{
-        registry::{Registry, tests::reception},
+        registry::{
+            Registry,
+            tests::{WIRED, radio, reception},
+        },
         settings::Settings,
     };
 
     const TOPICS: Topics = Topics {
-        root: "auriol",
+        root: "esp32temp",
         device: "47b504",
     };
 
@@ -185,7 +199,7 @@ mod tests {
     fn state_and_availability() {
         let messages = TOPICS.messages(&heard(), false);
         assert_eq!(messages.len(), 2);
-        assert_eq!(messages[0].topic, "auriol/8B/state");
+        assert_eq!(messages[0].topic, "esp32temp/auriol-8B");
         let state: Value = serde_json::from_str(&messages[0].payload).unwrap();
         assert_eq!(
             state,
@@ -194,7 +208,7 @@ mod tests {
         );
         assert_eq!(
             (messages[1].topic.as_str(), messages[1].payload.as_str()),
-            ("auriol/8B/availability", "online")
+            ("esp32temp/auriol-8B/availability", "online")
         );
     }
 
@@ -218,11 +232,11 @@ mod tests {
         let config: Value = serde_json::from_str(&messages[0].payload).unwrap();
         assert_eq!(
             messages[0].topic,
-            "homeassistant/sensor/auriol_47b504_8B/temperature/config"
+            "homeassistant/sensor/esp32temp_47b504_auriol-8B/temperature/config"
         );
-        assert_eq!(config["state_topic"], "auriol/8B/state");
+        assert_eq!(config["state_topic"], "esp32temp/auriol-8B");
         assert_eq!(config["value_template"], "{{ value_json.temperature }}");
-        assert_eq!(config["availability"][1]["topic"], "auriol/8B/availability");
+        assert_eq!(config["availability"][1]["topic"], "esp32temp/auriol-8B/availability");
         let battery: Value = serde_json::from_str(&messages[2].payload).unwrap();
         assert_eq!(
             battery["value_template"],
@@ -230,10 +244,25 @@ mod tests {
         );
     }
 
+    /// The topic and the payload's field are those of versions 1 and 2.
+    #[test]
+    fn wired_sensors_have_only_a_temperature() {
+        let mut r = Registry::default();
+        r.record_wired(WIRED, 4, 2106, 10, None);
+        let messages = TOPICS.messages(&r.published(&Settings::default(), 20)[0], true);
+        assert_eq!(messages.len(), 4);
+        assert_eq!(messages[2].topic, "esp32temp/281CB801000000A2");
+        let state: Value = serde_json::from_str(&messages[2].payload).unwrap();
+        assert_eq!(state, json!({"temperature": 21.06, "last_heard": null}));
+        let config: Value = serde_json::from_str(&messages[0].payload).unwrap();
+        assert_eq!(config["device"]["model"], "DS18B20");
+        assert_eq!(TOPICS.removal(WIRED).len(), 4);
+    }
+
     #[test]
     fn removal_covers_every_message() {
         let mut sent: Vec<_> = TOPICS.messages(&heard(), true).into_iter().map(|m| m.topic).collect();
-        let mut removed: Vec<_> = TOPICS.removal(0x8B).into_iter().map(|m| m.topic).collect();
+        let mut removed: Vec<_> = TOPICS.removal(radio(0x8B)).into_iter().map(|m| m.topic).collect();
         sent.sort();
         removed.sort();
         assert_eq!(sent, removed);

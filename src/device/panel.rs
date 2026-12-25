@@ -8,7 +8,7 @@ use std::{
 use esp_idf_hal::gpio::{Input, Output, PinDriver};
 use log::{info, warn};
 
-use super::app::App;
+use super::{app::App, board::LED_ON_LOW};
 
 const TICK: Duration = Duration::from_millis(50);
 const RESET_HOLD: Duration = Duration::from_secs(5);
@@ -27,7 +27,7 @@ pub fn run(app: &App, button: &PinDriver<Input>, mut led: PinDriver<Output>) -> 
             (true, Some(since)) if since.elapsed() >= RESET_HOLD => {
                 warn!("Button: erasing the settings");
                 app.factory_reset()?;
-                led.set_low()?;
+                set(&mut led, true)?;
                 loop {
                     sleep(TICK);
                 }
@@ -51,12 +51,16 @@ pub fn run(app: &App, button: &PinDriver<Input>, mut led: PinDriver<Output>) -> 
         } else {
             app.setup.load(std::sync::atomic::Ordering::Relaxed) != (flash > 0)
         };
-        // Active low.
-        if on {
-            led.set_low()?
-        } else {
-            led.set_high()?
-        }
+        set(&mut led, on)?;
         sleep(TICK);
     }
+}
+
+fn set(led: &mut PinDriver<Output>, on: bool) -> anyhow::Result<()> {
+    if on == LED_ON_LOW {
+        led.set_low()?
+    } else {
+        led.set_high()?
+    }
+    Ok(())
 }

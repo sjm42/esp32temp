@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::registry::{Published, celsius};
+use crate::registry::{Link, Published};
 
 const MAX_PAYLOAD: usize = 8 * 1024;
 
@@ -33,6 +33,8 @@ pub struct View {
     pub mac: String,
     pub uptime_s: u64,
     pub wifi_dbm: Option<i32>,
+    /// The chip.
+    pub model: &'static str,
     pub sensors: Vec<Published>,
 }
 
@@ -103,9 +105,9 @@ fn entities(view: &View) -> Vec<(Entity, State)> {
     let mut out = Vec::new();
     for p in &view.sensors {
         let latest = p.sensor.as_ref().filter(|_| p.online);
-        let mut add = |suffix: &str, name: &str, class, measures, diagnostic, state| {
+        let mut add = |object_id: String, name: &str, class, measures, diagnostic, state| {
             let entity = Entity {
-                object_id: format!("sensor_{:02x}_{suffix}", p.id),
+                object_id,
                 name: format!("{} {name}", p.name),
                 class,
                 measures,
@@ -114,23 +116,51 @@ fn entities(view: &View) -> Vec<(Entity, State)> {
             out.push((entity, state));
         };
         let number = |v: Option<f32>| v.map_or(State::Missing, State::Number);
-        let temperature = number(latest.map(|s| celsius(&s.reading) as f32));
-        let humidity = number(latest.map(|s| f32::from(s.reading.humidity)));
-        let signal = number(latest.map(|s| f32::from(s.dbm)));
-        let battery = latest.map_or(State::Missing, |s| State::On(!s.reading.battery_ok));
+        let temperature = number(latest.map(|s| s.measured.celsius() as f32));
+        // Home Assistant knows an entity by its object ID.
+        let id = p.id.to_string().to_lowercase().replace('-', "_");
+        let class = "temperature";
+        if p.id.wired() {
+            // As in versions 1 and 2.
+            add(
+                format!("temperature_{id}"),
+                class,
+                class,
+                Some(("°C", 2)),
+                false,
+                temperature,
+            );
+            continue;
+        }
+        let object = |suffix: &str| format!("{id}_{suffix}");
+        let humidity = number(latest.and_then(|s| s.measured.humidity).map(f32::from));
+        let signal = number(latest.and_then(|s| match s.link {
+            Link::Radio { dbm, .. } => Some(f32::from(dbm)),
+            Link::Wired { .. } => None,
+        }));
+        let battery = latest
+            .and_then(|s| s.measured.battery_low)
+            .map_or(State::Missing, State::On);
+        add(object(class), class, class, Some(("°C", 1)), false, temperature);
         add(
-            "temperature",
-            "temperature",
-            "temperature",
-            Some(("°C", 1)),
+            object("humidity"),
+            "humidity",
+            "humidity",
+            Some(("%", 0)),
             false,
-            temperature,
+            humidity,
         );
-        add("humidity", "humidity", "humidity", Some(("%", 0)), false, humidity);
-        add("battery", "battery", "battery", None, true, battery);
-        add("signal", "signal", "signal_strength", Some(("dBm", 0)), true, signal);
+        add(object("battery"), "battery", "battery", None, true, battery);
         add(
-            "connected",
+            object("signal"),
+            "signal",
+            "signal_strength",
+            Some(("dBm", 0)),
+            true,
+            signal,
+        );
+        add(
+            object("connected"),
             "connected",
             "connectivity",
             None,
@@ -206,7 +236,7 @@ impl Session {
         match kind {
             HELLO => {
                 p.varint(1, 1).varint(2, 10); // API version 1.10
-                p.string(3, concat!("esp32auriol ", env!("CARGO_PKG_VERSION")))
+                p.string(3, concat!("esp32temp ", env!("CARGO_PKG_VERSION")))
                     .string(4, &view.name);
                 p.frame(HELLO_REPLY, out);
             }
@@ -220,7 +250,7 @@ impl Session {
                 p.string(2, &view.name)
                     .string(3, &view.mac)
                     .string(4, env!("CARGO_PKG_VERSION"));
-                p.string(6, "ESP32-C3 + CC1101").string(8, "sjm42.esp32auriol");
+                p.string(6, view.model).string(8, "sjm42.esp32temp");
                 p.string(9, env!("CARGO_PKG_VERSION")).varint(10, 80);
                 p.string(12, "Espressif").string(13, &view.friendly_name);
                 p.frame(DEVICE_INFO_REPLY, out);
@@ -336,17 +366,21 @@ fn put_varint(mut value: u32, out: &mut Vec<u8>) {
 mod tests {
     use super::*;
     use crate::{
-        registry::{OFFLINE_AFTER_S, Registry, tests::reception},
+        registry::{
+            OFFLINE_AFTER_S, Registry,
+            tests::{WIRED, reception},
+        },
         settings::Settings,
     };
 
     fn view(registry: &Registry, now: u64) -> View {
         View {
-            name: "auriol-47b504".into(),
-            friendly_name: "Auriol receiver".into(),
+            name: "esp32temp-47b504".into(),
+            friendly_name: "esp32temp 47b504".into(),
             mac: "48:31:B7:47:B5:04".into(),
             uptime_s: 100,
             wifi_dbm: Some(-60),
+            model: "ESP32-C3",
             sensors: registry.published(&Settings::default(), now),
         }
     }
@@ -405,6 +439,16 @@ mod tests {
         session.update(&view(&r, 11 + OFFLINE_AFTER_S), &mut out);
         assert_eq!(kinds(out).len(), 5);
         assert!(!session.closing());
+    }
+
+    /// Home Assistant would otherwise start a new history for each sensor.
+    #[test]
+    fn wired_entities_are_those_of_version_2() {
+        let mut r = Registry::default();
+        r.record_wired(WIRED, 4, 2106, 10, None);
+        let (entity, state) = entities(&view(&r, 20)).remove(0);
+        assert_eq!(entity.object_id, "temperature_281cb801000000a2");
+        assert_eq!(state, State::Number(21.06));
     }
 
     #[test]

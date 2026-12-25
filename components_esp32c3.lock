@@ -19,6 +19,16 @@ dependencies:
       registry_url: https://components.espressif.com/
       type: service
     version: 1.2.0
+  espressif/onewire_bus:
+    component_hash: dcce4fb1c2fc43c3d02de1cc9abdf062127468a785578723696de3817c526f99
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.1.2
   idf:
     source:
       type: idf
@@ -26,6 +36,7 @@ dependencies:
 direct_dependencies:
 - espressif/mdns
 - espressif/mqtt
-manifest_hash: 37ce02de7586f3737bd0bd885a12d05fb216b670dd2ebd554358ccea47cb1e26
+- espressif/onewire_bus
+manifest_hash: 56b212d20b2cd379b0829044b30f48511f894c3591fae6244b6d9ad398808d87
 target: esp32c3
 version: 3.0.0

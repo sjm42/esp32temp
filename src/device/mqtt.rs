@@ -8,8 +8,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use esp32auriol::{
+use esp32temp::{
     publish::{Message, Topics},
+    sensor::SensorId,
     settings::Mqtt,
 };
 use log::{info, warn};
@@ -33,7 +34,7 @@ pub fn run(app: &App) -> anyhow::Result<()> {
             backoff = 1;
         }
         let settings = app.with_settings(|s| s.mqtt.clone());
-        if !settings.enabled || app.setup.load(Relaxed) || app.address().is_none() {
+        if !settings.enabled || app.setup.load(Relaxed) || app.address().is_none() || paused(app, &settings) {
             continue;
         }
         if settings.tls() && settings.verify && utc().is_none() {
@@ -61,8 +62,13 @@ pub fn run(app: &App) -> anyhow::Result<()> {
     }
 }
 
+/// There is not enough memory for two TLS sessions, and an update may need one.
+fn paused(app: &App, m: &Mqtt) -> bool {
+    m.tls() && app.updating.load(Relaxed)
+}
+
 /// One connection, until it ends. Returns why.
-fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<u8>) -> anyhow::Result<&'static str> {
+fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<SensorId>) -> anyhow::Result<&'static str> {
     let topics = Topics {
         root: &m.topic,
         device: &app.id,
@@ -81,7 +87,7 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<u8>) -> anyhow::Result<
         }
         .as_deref(),
     )?;
-    let client = Client::start(m, &format!("auriol-{}", app.id), &trust, &status)?;
+    let client = Client::start(m, &format!("esp32temp-{}", app.id), &trust, &status)?;
 
     let started = Instant::now();
     while !client.connected() {
@@ -115,6 +121,9 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<u8>) -> anyhow::Result<
         if app.address().is_none() {
             return Ok("Wi-Fi is down");
         }
+        if paused(app, m) {
+            return Ok("paused for an update");
+        }
         if app.mqtt_changed.load(Relaxed) {
             // The new settings may use another broker or topic: leave nothing behind here.
             for id in std::mem::take(announced) {
@@ -126,8 +135,13 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<u8>) -> anyhow::Result<
             sleep(Duration::from_secs(1));
             return Ok("settings changed");
         }
+        // As in versions 1 and 2, once a minute.
+        send(Message {
+            topic: topics.uptime(),
+            payload: format!("{{ \"uptime\": {} }}", uptime_s() / 60 * 60),
+        })?;
         let sensors = app.with_registry(|r, s| r.published(s, uptime_s()));
-        let current: BTreeSet<u8> = sensors.iter().map(|p| p.id).collect();
+        let current: BTreeSet<SensorId> = sensors.iter().map(|p| p.id).collect();
         for id in announced.difference(&current) {
             for message in topics.removal(*id) {
                 send(message)?;

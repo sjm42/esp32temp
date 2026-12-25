@@ -1,12 +1,13 @@
 #!/bin/sh
-# Build and write an image for an update over the network: upload it on the Maintenance page, or with
+# Build and write an image for an update over the network: ./make_ota_image [c3|wroom32]
+# Upload it on the Maintenance page, or with
 #   curl -H "Authorization: Bearer $TOKEN" --data-binary @images/<file> http://<device>/api/v1/firmware
 set -e
 cd "$(dirname "$0")"
-cargo build --release
+. ./build_board "${1:-c3}"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 mkdir -p images
-image=images/esp32auriol-$version.bin
-espflash save-image --chip esp32c3 --flash-size 4mb --flash-mode dio --flash-freq 80mhz --partition-table partitions.csv \
-    --target-app-partition ota_0 target/riscv32imc-esp-espidf/release/esp32auriol "$image"
-ls -l "$image"
+image=images/esp32temp-$version-$board.bin
+espflash save-image --chip $chip --flash-size 4mb --flash-mode dio --flash-freq $frequency \
+    --partition-table partitions.csv --target-app-partition ota_0 "$dir/esp32temp" "$image"
+python3 ./check_ota_size.py "$image" partitions.csv

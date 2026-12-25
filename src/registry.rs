@@ -1,4 +1,4 @@
-//! Everything heard since the start, and which sensors are passed on.
+//! The latest reading of every sensor, everything heard by radio, and which sensors are passed on.
 
 use std::collections::VecDeque;
 
@@ -7,12 +7,14 @@ use serde_json::{Value, json};
 use crate::{
     decoder::{Bits, Reading, Reject},
     rfc3339,
+    sensor::{Measurement, SensorId},
     settings::Settings,
 };
 
-/// The sensors send every 57 to 79 s, so this is some eight missed transmissions.
+/// For radio sensors. They send every 57 to 79 s, so this is some eight missed transmissions.
 pub const OFFLINE_AFTER_S: u64 = 600;
 const MAX_HEARD: usize = 40;
+/// Of each kind, so that a busy radio band cannot push out the wired ones.
 const MAX_SENSORS: usize = 32;
 
 /// One received transmission, valid or not.
@@ -28,24 +30,30 @@ pub struct Heard {
     pub result: Result<Reading, Reject>,
 }
 
+/// How a reading arrived.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Link {
+    Radio { dbm: i16, repeats: usize, copies: usize },
+    Wired { gpio: u8 },
+}
+
 /// The latest accepted reading of one sensor.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sensor {
-    pub reading: Reading,
+    pub id: SensorId,
+    pub measured: Measurement,
+    pub link: Link,
     pub at_s: u64,
     pub utc: Option<u64>,
-    pub dbm: i16,
-    pub repeats: usize,
-    pub copies: usize,
     pub count: u32,
-    /// Between the last two transmissions received.
+    /// Between the last two readings.
     pub interval_s: Option<u64>,
 }
 
 /// A sensor that is passed on to MQTT, ESPHome and the overview.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Published {
-    pub id: u8,
+    pub id: SensorId,
     pub name: String,
     pub online: bool,
     pub age_s: Option<u64>,
@@ -69,10 +77,13 @@ pub struct Registry {
     seq: u32,
     accepted: u32,
     heard: VecDeque<Heard>,
-    sensors: Vec<Sensor>,
+    /// Most recent first.
+    radio: Vec<Sensor>,
+    wired: Vec<Sensor>,
 }
 
 impl Registry {
+    /// A transmission received by radio.
     pub fn record(&mut self, r: Reception) -> Result<Reading, Reject> {
         let result = Reading::accept(r.bits, r.repeats);
         self.seq += 1;
@@ -87,28 +98,42 @@ impl Registry {
             result,
         });
         let reading = result?;
+        let link = Link::Radio {
+            dbm: r.dbm,
+            repeats: r.repeats,
+            copies: r.copies,
+        };
+        self.store(reading.sensor(), reading.into(), link, r.at_s, r.utc);
+        Ok(reading)
+    }
+
+    /// A reading of a wired sensor, in hundredths of a degree.
+    pub fn record_wired(&mut self, id: SensorId, gpio: u8, temp_x100: i16, at_s: u64, utc: Option<u64>) {
+        let measured = Measurement {
+            temp_x100,
+            ..Measurement::default()
+        };
+        self.store(id, measured, Link::Wired { gpio }, at_s, utc);
+    }
+
+    fn store(&mut self, id: SensorId, measured: Measurement, link: Link, at_s: u64, utc: Option<u64>) {
         self.accepted += 1;
-        let previous = self
-            .sensors
-            .iter()
-            .position(|s| s.reading.id == reading.id)
-            .map(|i| self.sensors.remove(i));
-        self.sensors.truncate(MAX_SENSORS - 1);
-        // Most recent first, so the longest silent one is dropped when full.
-        self.sensors.insert(
+        let sensors = if id.wired() { &mut self.wired } else { &mut self.radio };
+        let previous = sensors.iter().position(|s| s.id == id).map(|i| sensors.remove(i));
+        // The longest silent one is dropped when full.
+        sensors.truncate(MAX_SENSORS - 1);
+        sensors.insert(
             0,
             Sensor {
-                reading,
-                at_s: r.at_s,
-                utc: r.utc,
-                dbm: r.dbm,
-                repeats: r.repeats,
-                copies: r.copies,
-                count: previous.as_ref().map_or(0, |p| p.count) + 1,
-                interval_s: previous.map(|p| r.at_s.saturating_sub(p.at_s)),
+                id,
+                measured,
+                link,
+                at_s,
+                utc,
+                count: previous.map_or(0, |p| p.count) + 1,
+                interval_s: previous.map(|p| at_s.saturating_sub(p.at_s)),
             },
         );
-        Ok(reading)
     }
 
     /// Readings accepted since the start.
@@ -116,28 +141,32 @@ impl Registry {
         self.accepted
     }
 
-    /// Listed sensors in the order of the settings, or all sensors heard by ID. Names always come from the settings.
+    /// Listed sensors in the order of the settings, then the others by ID: every wired one, and those heard by radio if
+    /// any is accepted. Names always come from the settings.
     pub fn published(&self, settings: &Settings, now_s: u64) -> Vec<Published> {
-        let find = |id: u8| self.sensors.iter().find(|s| s.reading.id == id);
-        let entry = |id: u8, name: Option<&str>| {
-            let sensor = find(id).cloned();
-            let age_s = sensor.as_ref().map(|s| now_s.saturating_sub(s.at_s));
+        let all = || self.wired.iter().chain(&self.radio);
+        let entry = |id: SensorId, name: Option<&str>| {
+            let sensor = all().find(|s| s.id == id).copied();
+            let age_s = sensor.map(|s| now_s.saturating_sub(s.at_s));
+            let limit = if id.wired() {
+                settings.wired.offline_after_s()
+            } else {
+                OFFLINE_AFTER_S
+            };
             Published {
                 id,
-                name: name.map_or_else(|| format!("Sensor {id:02X}"), Into::into),
-                online: age_s.is_some_and(|age| age <= OFFLINE_AFTER_S),
+                name: name.map_or_else(|| default_name(id), Into::into),
+                online: age_s.is_some_and(|age| age <= limit),
                 age_s,
                 sensor,
             }
         };
         let mut out: Vec<_> = settings.sensors.iter().map(|s| entry(s.id, Some(&s.name))).collect();
-        if settings.accept_any {
-            let listed = |id| settings.sensors.iter().any(|s| s.id == id);
-            let mut others: Vec<u8> = self.sensors.iter().map(|s| s.reading.id).collect();
-            others.retain(|id| !listed(*id));
-            others.sort_unstable();
-            out.extend(others.into_iter().map(|id| entry(id, None)));
-        }
+        let listed = |id| settings.sensors.iter().any(|s| s.id == id);
+        let mut others: Vec<_> = all().map(|s| s.id).collect();
+        others.retain(|id| (id.wired() || settings.accept_any) && !listed(*id));
+        others.sort_unstable();
+        out.extend(others.into_iter().map(|id| entry(id, None)));
         out
     }
 
@@ -159,7 +188,7 @@ impl Registry {
                     "rssi_dbm": h.dbm,
                     "reading": h.result.ok().map(reading_json),
                     "rejected": h.result.err().map(|e| e.to_string()),
-                    "listed": h.result.is_ok_and(|r| settings.sensors.iter().any(|s| s.id == r.id)),
+                    "listed": h.result.is_ok_and(|r| settings.sensors.iter().any(|s| s.id == r.sensor())),
                 })
             })
             .collect();
@@ -167,39 +196,58 @@ impl Registry {
     }
 }
 
-pub fn celsius(reading: &Reading) -> f64 {
-    f64::from(reading.temp_x10) / 10.0
+fn default_name(id: SensorId) -> String {
+    match id {
+        SensorId::Radio(model, _) => {
+            let id = id.to_string();
+            let digits = id.rsplit('-').next().unwrap_or_default();
+            format!("{} {digits}", model.product().0)
+        }
+        SensorId::Wired(_) => format!("DS18B20 {id}"),
+    }
 }
 
 fn reading_json(r: Reading) -> Value {
-    json!({
-        "id": format!("{:02X}", r.id),
-        "channel": r.channel,
-        "temperature": celsius(&r),
-        "humidity": r.humidity,
-        "battery_low": !r.battery_ok,
-        "button": r.button,
-    })
+    let mut value = measurement_json(&r.into());
+    value["id"] = r.sensor().to_string().into();
+    value["button"] = r.button.into();
+    value
+}
+
+/// Only what the sensor measures.
+pub fn measurement_json(m: &Measurement) -> Value {
+    let mut value = json!({ "temperature": m.celsius() });
+    let mut add = |key: &str, field: Option<Value>| {
+        if let Some(field) = field {
+            value[key] = field;
+        }
+    };
+    add("humidity", m.humidity.map(Into::into));
+    add("battery_low", m.battery_low.map(Into::into));
+    add("channel", m.channel.map(Into::into));
+    value
 }
 
 impl Published {
     pub fn json(&self) -> Value {
-        let mut value = json!({
-            "id": format!("{:02X}", self.id),
-            "name": self.name,
-            "online": self.online,
-            "age_s": self.age_s,
-        });
-        if let (Some(s), Some(map)) = (&self.sensor, value.as_object_mut()) {
-            if let Value::Object(reading) = reading_json(s.reading) {
-                map.extend(reading);
+        let mut value = self.sensor.map_or_else(|| json!({}), |s| measurement_json(&s.measured));
+        value["id"] = self.id.to_string().into();
+        value["name"] = self.name.as_str().into();
+        value["source"] = if self.id.wired() { "wired" } else { "radio" }.into();
+        value["online"] = self.online.into();
+        value["age_s"] = self.age_s.into();
+        if let Some(s) = &self.sensor {
+            match s.link {
+                Link::Radio { dbm, repeats, copies } => {
+                    value["rssi_dbm"] = dbm.into();
+                    value["repeats"] = repeats.into();
+                    value["copies"] = copies.into();
+                }
+                Link::Wired { gpio } => value["gpio"] = gpio.into(),
             }
-            map.insert("rssi_dbm".into(), s.dbm.into());
-            map.insert("repeats".into(), s.repeats.into());
-            map.insert("copies".into(), s.copies.into());
-            map.insert("received".into(), s.count.into());
-            map.insert("interval_s".into(), s.interval_s.into());
-            map.insert("last_heard".into(), s.utc.map(rfc3339).into());
+            value["received"] = s.count.into();
+            value["interval_s"] = s.interval_s.into();
+            value["last_heard"] = s.utc.map(rfc3339).into();
         }
         value
     }
@@ -209,7 +257,13 @@ impl Published {
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests {
     use super::*;
-    use crate::settings::NamedSensor;
+    use crate::{sensor::Model, settings::NamedSensor};
+
+    pub const WIRED: SensorId = SensorId::Wired(0x281C_B801_0000_00A2);
+
+    pub fn radio(id: u8) -> SensorId {
+        SensorId::Radio(Model::Auriol, id.into())
+    }
 
     /// A captured packet with another ID.
     pub fn reception(id: u8, at_s: u64) -> Reception {
@@ -232,7 +286,7 @@ pub(crate) mod tests {
             sensors: ids
                 .iter()
                 .map(|id| NamedSensor {
-                    id: *id,
+                    id: radio(*id),
                     name: "Freezer".into(),
                 })
                 .collect(),
@@ -249,24 +303,60 @@ pub(crate) mod tests {
         let ids = |s: &Settings| {
             r.published(s, 70)
                 .iter()
-                .map(|p| (p.id, p.name.clone()))
+                .map(|p| (p.id.to_string(), p.name.clone()))
                 .collect::<Vec<_>>()
         };
+        let named =
+            |list: &[(&str, &str)]| -> Vec<_> { list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() };
         assert_eq!(
             ids(&listed(&[], true)),
-            [(0x12, "Sensor 12".into()), (0x8B, "Sensor 8B".into())]
+            named(&[("auriol-12", "Auriol 12"), ("auriol-8B", "Auriol 8B")])
         );
         assert_eq!(
             ids(&listed(&[0x8B], true)),
-            [(0x8B, "Freezer".into()), (0x12, "Sensor 12".into())]
+            named(&[("auriol-8B", "Freezer"), ("auriol-12", "Auriol 12")])
         );
-        assert_eq!(ids(&listed(&[0x8B], false)), [(0x8B, "Freezer".into())]);
+        assert_eq!(ids(&listed(&[0x8B], false)), named(&[("auriol-8B", "Freezer")]));
         let freezer = &r.published(&listed(&[0x8B], false), 70)[0];
         let sensor = freezer.sensor.as_ref().unwrap();
         assert_eq!(
-            (sensor.count, sensor.interval_s, sensor.reading.temp_x10),
-            (2, Some(57), -116)
+            (sensor.count, sensor.interval_s, sensor.measured.temp_x100),
+            (2, Some(57), -1160)
         );
+    }
+
+    #[test]
+    fn wired_sensors_are_always_passed_on() {
+        let mut r = Registry::default();
+        r.record(reception(0x8B, 10)).unwrap();
+        r.record_wired(WIRED, 4, -1231, 10, None);
+        let mut s = listed(&[], false);
+        let all = r.published(&s, 20);
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            all[0].json(),
+            json!({"id": "281CB801000000A2", "name": "DS18B20 281CB801000000A2", "source": "wired", "gpio": 4,
+                   "temperature": -12.31, "online": true, "age_s": 10, "received": 1, "interval_s": null,
+                   "last_heard": null})
+        );
+        s.sensors.push(NamedSensor {
+            id: WIRED,
+            name: "Boiler".into(),
+        });
+        s.wired.interval_s = 10;
+        assert_eq!(r.published(&s, 60)[0].name, "Boiler");
+        assert!(r.published(&s, 60)[0].online);
+        assert!(!r.published(&s, 61)[0].online, "after two missed readings");
+    }
+
+    #[test]
+    fn a_busy_band_does_not_push_out_wired_sensors() {
+        let mut r = Registry::default();
+        r.record_wired(WIRED, 4, 2100, 0, None);
+        for id in 0..=255 {
+            r.record(reception(id, 1)).unwrap();
+        }
+        assert_eq!(r.published(&listed(&[], false), 2)[0].id, WIRED);
     }
 
     #[test]

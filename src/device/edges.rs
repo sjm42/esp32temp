@@ -10,7 +10,7 @@ use std::{
 
 use esp_idf_hal::gpio::{Input, PinDriver};
 use esp_idf_sys::{self as sys, esp};
-use esp32auriol::decoder::Span;
+use esp32temp::decoder::Span;
 
 /// Noise makes some 800 edges per second, so this covers more than 2 s.
 const SIZE: usize = 2048;

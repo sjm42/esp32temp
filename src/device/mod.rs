@@ -1,56 +1,70 @@
 //! Everything that needs the chip.
 
 mod app;
+mod board;
+mod console;
 mod edges;
 mod esphome;
 mod http;
 mod mqtt;
 mod mqtt_client;
+mod onewire;
 mod panel;
 mod radio;
 mod snooper;
 mod update;
 mod wifi;
+mod wired;
 
 use std::{
     ffi::CStr,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, atomic::Ordering::Relaxed, mpsc},
     thread,
     time::Duration,
 };
 
 use esp_idf_hal::{
-    gpio::{PinDriver, Pull},
+    gpio::{Pin, PinDriver, Pull},
     peripherals::Peripherals,
-    spi::{SpiDeviceDriver, SpiDriver, SpiDriverConfig, config},
+    spi::{SPI2, SpiDeviceDriver, SpiDriver, SpiDriverConfig, config},
     task::thread::ThreadSpawnConfiguration,
     units::Hertz,
 };
-use log::info;
+use log::{info, warn};
 
-use self::{app::App, edges::Edges, radio::Radio, snooper::Snooper};
+use self::{
+    app::App,
+    board::{Board, RadioPins},
+    console::Console,
+    edges::Edges,
+    radio::Radio,
+    snooper::Snooper,
+};
 
 /// Runs until the settings or an update ask for a restart.
 pub fn run() -> anyhow::Result<()> {
     let app = Arc::new(App::new()?);
-    info!("esp32auriol {} {}", env!("CARGO_PKG_VERSION"), app.hostname());
+    info!("esp32temp {} {}", env!("CARGO_PKG_VERSION"), app.hostname());
 
     let peripherals = Peripherals::take()?;
-    let pins = peripherals.pins;
-    // Same wiring as esp32multical21. GDO2 is not connected.
-    let (sck, mosi, miso, cs, gdo0) = (pins.gpio4, pins.gpio6, pins.gpio5, pins.gpio7, pins.gpio10);
-    let spi = peripherals.spi2;
-    let receiver = app.clone();
-    spawn(c"radio", 12 * 1024, move || {
-        let driver = SpiDriver::new(spi, sck, mosi, Some(miso), &SpiDriverConfig::new())?;
-        let spi = SpiDeviceDriver::new(&driver, Some(cs), &config::Config::new().baudrate(Hertz(4_000_000)))?;
-        let radio = Radio::new(spi)?;
-        let edges = Edges::new(PinDriver::input(gdo0.degrade_input(), Pull::Floating)?)?;
-        Snooper::new(receiver, radio, edges).run()
-    })?;
+    let mut board = Board::new(peripherals.pins);
+    let mut wired_pins = board.wired_pins();
+    let (keys, key_input) = mpsc::channel();
+    if app.with_settings(|s| s.radio) {
+        let (spi, pins, receiver) = (peripherals.spi2, board.radio, app.clone());
+        spawn(c"radio", 12 * 1024, move || receive(spi, pins, receiver, key_input))?;
+    } else {
+        info!("Radio: off in the settings");
+        drop(key_input);
+        wired_pins.extend(board.radio.into_wired());
+    }
+    wired_pins.sort_by_key(|pin| pin.pin());
+    app.set_wired_gpios(wired_pins.iter().map(|pin| pin.pin()).collect());
+    let wired = app.clone();
+    spawn(c"wired", 5 * 1024, move || wired::run(&wired, wired_pins))?;
 
-    let button = PinDriver::input(pins.gpio9.degrade_input(), Pull::Up)?;
-    let led = PinDriver::output(pins.gpio8.degrade_output())?;
+    let button = PinDriver::input(board.button, Pull::Up)?;
+    let led = PinDriver::output(board.led)?;
     let panel = app.clone();
     spawn(c"panel", 4 * 1024, move || panel::run(&panel, &button, led))?;
 
@@ -61,12 +75,31 @@ pub fn run() -> anyhow::Result<()> {
     let mqtt = app.clone();
     spawn(c"mqtt", 8 * 1024, move || mqtt::run(&mqtt))?;
 
+    let mut console = Console::new(keys);
     while !app.restart_due() {
-        thread::sleep(Duration::from_millis(200));
+        console.poll(&app);
+        thread::sleep(Duration::from_millis(20));
     }
     info!("Restarting");
     // main waits a little and restarts.
     Ok(())
+}
+
+fn receive(spi: SPI2, pins: RadioPins, app: Arc<App>, keys: mpsc::Receiver<u8>) -> anyhow::Result<()> {
+    let driver = SpiDriver::new(spi, pins.sck, pins.mosi, Some(pins.miso), &SpiDriverConfig::new())?;
+    let config = config::Config::new().baudrate(Hertz(4_000_000));
+    let mut radio = Radio::new(SpiDeviceDriver::new(&driver, Some(pins.cs), &config)?);
+    let mut warned = false;
+    while let Err(e) = radio.start() {
+        // The rest works without it.
+        if !std::mem::replace(&mut warned, true) {
+            warn!("Radio: {e:#}. Trying again every 10 s. Without a CC1101, turn the radio off in the settings");
+        }
+        thread::sleep(Duration::from_secs(10));
+    }
+    app.radio_found.store(true, Relaxed);
+    let edges = Edges::new(PinDriver::input(pins.gdo0, Pull::Floating)?)?;
+    Snooper::new(app, radio, edges, keys).run()
 }
 
 /// Name and FreeRTOS handle of each task started here. They never end, so the handles stay valid.

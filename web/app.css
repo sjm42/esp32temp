@@ -145,12 +145,12 @@ button:disabled { opacity: 0.55; cursor: default; }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 0 16px; }
 #reset input { flex: 1; min-width: 160px; margin: 0; }
-
+#updateUrl { margin-top: 26px; }
 table { width: 100%; margin-bottom: 12px; border-collapse: collapse; }
 th { padding-right: 10px; color: var(--muted); font-size: 14px; text-align: left; }
 td { padding: 4px 10px 4px 0; }
 td input { margin: 0; }
-td:first-child { width: 88px; }
+td:first-child { width: 205px; }
 #addSensor { margin-bottom: 8px; }
 td:last-child { width: 1px; padding-right: 0; }
 
@@ -166,6 +166,10 @@ summary { margin-bottom: 12px; cursor: pointer; font-weight: 650; }
 #notice:empty { display: none; }
 
 @media (max-width: 650px) {
+  thead { display: none; }
+  tr { display: grid; grid-template-columns: 1fr auto; padding-bottom: 12px; }
+  td:first-child { grid-column: 1 / -1; width: auto; padding-right: 0; }
+  td:last-child { width: auto; }
   body { padding-inline: 14px; }
   .session { align-items: stretch; width: 100%; }
   .badges { justify-content: flex-start; }

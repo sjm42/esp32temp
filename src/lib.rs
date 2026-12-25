@@ -1,9 +1,11 @@
-//! Hardware-independent parts of the receiver. Host tests: `./test`.
+//! Hardware-independent parts of the firmware. Host tests: `./test`.
 
 pub mod decoder;
+pub mod ds18b20;
 pub mod esphome;
 pub mod publish;
 pub mod registry;
+pub mod sensor;
 pub mod settings;
 
 /// Whether an update from version `current` to `candidate` is not a downgrade.

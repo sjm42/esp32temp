@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-pub const MAX_SENSORS: usize = 8;
+use crate::sensor::SensorId;
+
+pub const MAX_SENSORS: usize = 24;
 /// Larger than any valid settings document, a CA certificate included.
 pub const MAX_JSON: usize = 8192;
 const MAX_CA: usize = 4000;
@@ -22,9 +24,22 @@ pub struct Settings {
     pub wifi: Wifi,
     pub mqtt: Mqtt,
     pub esphome: bool,
-    /// Pass on every sensor heard, not only the listed ones.
+    /// A CC1101 is connected. Its pins are then not searched for wired sensors.
+    pub radio: bool,
+    pub wired: Wired,
+    /// Pass on every sensor heard by radio, not only the listed ones. Wired sensors are always passed on.
     pub accept_any: bool,
     pub sensors: Vec<NamedSensor>,
+}
+
+/// DS18B20 sensors.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wired {
+    /// Seconds between readings.
+    pub interval_s: u32,
+    /// Further attempts when a reading fails.
+    pub retries: u32,
 }
 
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -59,8 +74,7 @@ pub struct Mqtt {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NamedSensor {
-    #[serde(with = "hex_id")]
-    pub id: u8,
+    pub id: SensorId,
     pub name: String,
 }
 
@@ -73,9 +87,27 @@ impl Default for Settings {
             wifi: Wifi::default(),
             mqtt: Mqtt::default(),
             esphome: true,
+            radio: true,
+            wired: Wired::default(),
             accept_any: true,
             sensors: Vec::new(),
         }
+    }
+}
+
+impl Default for Wired {
+    fn default() -> Self {
+        Self {
+            interval_s: 60,
+            retries: 5,
+        }
+    }
+}
+
+impl Wired {
+    /// Two missed readings, and some time to take them.
+    pub fn offline_after_s(&self) -> u64 {
+        u64::from(self.interval_s) * 2 + 30
     }
 }
 
@@ -86,33 +118,12 @@ impl Default for Mqtt {
             uri: String::new(),
             username: String::new(),
             password: String::new(),
-            topic: "auriol".into(),
+            topic: "esp32temp".into(),
             ca: String::new(),
             verify: true,
             discovery: true,
         }
     }
-}
-
-mod hex_id {
-    use serde::{Deserialize, Deserializer, Serializer, de::Error};
-
-    pub fn serialize<S: Serializer>(id: &u8, s: S) -> Result<S::Ok, S::Error> {
-        s.collect_str(&format_args!("{id:02X}"))
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
-        let text = String::deserialize(d)?;
-        super::parse_id(&text).ok_or_else(|| D::Error::custom("sensor ID must be two hex digits"))
-    }
-}
-
-/// Two hex digits, with or without 0x.
-pub fn parse_id(text: &str) -> Option<u8> {
-    let digits = text.trim();
-    let digits = digits.strip_prefix("0x").unwrap_or(digits);
-    let hex = digits.len() == 2 && digits.bytes().all(|b| b.is_ascii_hexdigit());
-    hex.then(|| u8::from_str_radix(digits, 16).ok()).flatten()
 }
 
 /// A partial update. Absent fields keep their value; an empty string clears one.
@@ -125,8 +136,17 @@ struct Patch {
     wifi: WifiPatch,
     mqtt: MqttPatch,
     esphome: Option<bool>,
+    radio: Option<bool>,
+    wired: WiredPatch,
     accept_any: Option<bool>,
     sensors: Option<Vec<NamedSensor>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct WiredPatch {
+    interval_s: Option<u32>,
+    retries: Option<u32>,
 }
 
 #[derive(Default, Deserialize)]
@@ -198,6 +218,9 @@ impl Settings {
         set(&mut s.mqtt.verify, p.mqtt.verify);
         set(&mut s.mqtt.discovery, p.mqtt.discovery);
         set(&mut s.esphome, p.esphome);
+        set(&mut s.radio, p.radio);
+        set(&mut s.wired.interval_s, p.wired.interval_s);
+        set(&mut s.wired.retries, p.wired.retries);
         set(&mut s.accept_any, p.accept_any);
         set(&mut s.sensors, p.sensors);
         if let Some(token) = p.admin_token {
@@ -269,7 +292,15 @@ impl Settings {
             "The CA certificate must be PEM of at most 4000 bytes",
         )?;
 
-        check(self.sensors.len() <= MAX_SENSORS, "At most 8 sensors can be listed")?;
+        check(
+            (1..=86_400).contains(&self.wired.interval_s),
+            "The interval of wired sensors must be 1 to 86400 seconds",
+        )?;
+        check(self.wired.retries <= 20, "At most 20 retries are possible")?;
+        check(
+            self.sensors.len() <= MAX_SENSORS,
+            &format!("At most {MAX_SENSORS} sensors can be listed"),
+        )?;
         for (i, s) in self.sensors.iter().enumerate() {
             check(
                 (1..=32).contains(&s.name.trim().len()) && !s.name.contains(char::is_control),
@@ -277,7 +308,7 @@ impl Settings {
             )?;
             check(
                 self.sensors[..i].iter().all(|other| other.id != s.id),
-                &format!("Sensor {:02X} is listed twice", s.id),
+                &format!("Sensor {} is listed twice", s.id),
             )?;
         }
         Ok(())
@@ -288,7 +319,8 @@ impl Settings {
             restart: self.wifi != new.wifi
                 || self.hostname != new.hostname
                 || self.ntp != new.ntp
-                || self.esphome != new.esphome,
+                || self.esphome != new.esphome
+                || self.radio != new.radio,
             mqtt: self.mqtt != new.mqtt,
         }
     }
@@ -317,6 +349,8 @@ impl Settings {
                 "topic": m.topic, "ca": m.ca, "verify": m.verify, "discovery": m.discovery,
             },
             "esphome": self.esphome,
+            "radio": self.radio,
+            "wired": self.wired,
             "accept_any": self.accept_any,
             "sensors": self.sensors,
         })
@@ -356,6 +390,7 @@ fn digest(token: &str) -> String {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::registry::tests::radio;
 
     fn patch(s: &Settings, json: Value) -> Result<Settings, String> {
         s.patched(json.to_string().as_bytes())
@@ -369,7 +404,7 @@ mod tests {
     fn patches_keep_what_they_do_not_name() {
         let first = patch(
             &Settings::default(),
-            json!({"wifi": {"ssid": "home", "password": "secret-word"}, "sensors": [{"id": "0x8b", "name": "Freezer"}]}),
+            json!({"wifi": {"ssid": "home", "password": "secret-word"}, "sensors": [{"id": "auriol-8b", "name": "Freezer"}]}),
         )
         .unwrap();
         let second = patch(&first, json!({"accept_any": false})).unwrap();
@@ -377,7 +412,7 @@ mod tests {
         assert_eq!(
             second.sensors,
             [NamedSensor {
-                id: 0x8B,
+                id: radio(0x8B),
                 name: "Freezer".into()
             }]
         );
@@ -456,12 +491,14 @@ mod tests {
             (json!({"mqtt": {"topic": "a/#"}}), "topic"),
             (json!({"mqtt": {"topic": "a//b"}}), "topic"),
             (json!({"mqtt": {"ca": "nonsense"}}), "PEM"),
-            (json!({"sensors": [{"id": "8", "name": "x"}]}), "two hex"),
-            (json!({"sensors": [{"id": "8B", "name": " "}]}), "name"),
+            (json!({"sensors": [{"id": "8B", "name": "x"}]}), "like auriol-8B"),
+            (json!({"sensors": [{"id": "auriol-8B", "name": " "}]}), "name"),
             (
-                json!({"sensors": [{"id": "8B", "name": "a"}, {"id": "8b", "name": "b"}]}),
+                json!({"sensors": [{"id": "auriol-8B", "name": "a"}, {"id": "auriol-8b", "name": "b"}]}),
                 "twice",
             ),
+            (json!({"wired": {"interval_s": 0}}), "86400"),
+            (json!({"wired": {"retries": 21}}), "20"),
             (json!({"admin_token": "short"}), "16 to 128"),
             (json!({"nonsense": 1}), "unknown field"),
         ] {
@@ -481,6 +518,8 @@ mod tests {
                 mqtt: false
             }
         );
+        assert!(effect(json!({"radio": false})).restart);
+        assert!(!effect(json!({"wired": {"interval_s": 5}})).restart);
         assert_eq!(
             effect(json!({"mqtt": {"topic": "x"}})),
             Effect {
@@ -488,5 +527,19 @@ mod tests {
                 mqtt: true
             }
         );
+    }
+
+    /// The longest valid settings must still fit the buffers.
+    #[test]
+    fn full_settings_can_be_stored() {
+        let mut s = Settings::default();
+        s.mqtt.ca = "x".repeat(MAX_CA);
+        s.sensors = (0..MAX_SENSORS as u64)
+            .map(|rom| NamedSensor {
+                id: SensorId::Wired(rom),
+                name: "x".repeat(32),
+            })
+            .collect();
+        assert!(serde_json::to_vec(&s).unwrap().len() < MAX_JSON - 1000);
     }
 }

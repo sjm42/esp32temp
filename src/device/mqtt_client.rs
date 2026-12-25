@@ -9,7 +9,7 @@ use std::{
 };
 
 use esp_idf_sys as sys;
-use esp32auriol::settings::Mqtt;
+use esp32temp::settings::Mqtt;
 use log::info;
 
 /// A TLS 1.3 handshake runs on this stack.

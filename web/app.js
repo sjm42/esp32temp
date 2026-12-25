@@ -2,7 +2,7 @@
 
 const el = (id) => document.getElementById(id);
 const PATHS = { overview: "/", listen: "/listen", settings: "/settings", maintenance: "/maintenance" };
-const TOKEN_KEY = "esp32auriol.token";
+const TOKEN_KEY = "esp32temp.token";
 const REFRESH_MS = 3000;
 
 let token = sessionStorage.getItem(TOKEN_KEY) ?? "";
@@ -101,10 +101,11 @@ function showStatus() {
   if (!status.admin && (active === "settings" || active === "maintenance")) show("overview", false);
 
   el("device").textContent = `${status.hostname} · v${status.firmware}`;
-  document.title = `${status.hostname} · esp32auriol`;
+  document.title = `${status.hostname} · esp32temp`;
   const { wifi, mqtt, esphome } = status;
   el("facts").replaceChildren(...facts([
-    ["Accepts", status.accept_any ? "any sensor" : "listed sensors only"],
+    ["Radio", status.radio + (status.radio === "off" ? "" : status.accept_any ? ", any sensor accepted" : ", named sensors accepted")],
+    ["Wired sensors on", gpios()],
     ["MQTT", !mqtt.enabled ? "off" : (mqtt.online ? "connected" : "not connected") + (!mqtt.tls ? "" : mqtt.verify ? ", TLS" : ", TLS, certificate not checked")],
     ["ESPHome", !esphome.enabled ? "off" : `on, ${esphome.clients} connected`],
     ["Address", wifi.address],
@@ -112,6 +113,10 @@ function showStatus() {
     ["Running for", lasting(status.uptime_s)],
   ]));
   el("diagnostics").textContent = JSON.stringify(status, null, 2);
+}
+
+function gpios() {
+  return "GPIO " + (status?.wired.gpios ?? []).join(", ");
 }
 
 function sensorCard(sensor) {
@@ -123,13 +128,17 @@ function sensorCard(sensor) {
     make("h2", {}, make("span", { textContent: sensor.name }), label));
   if (sensor.temperature != null) {
     const cold = sensor.temperature < 0 ? " cold" : "";
-    card.append(make("p", {},
-      make("span", { className: "temperature" + cold, textContent: degrees(sensor.temperature) }),
-      make("span", { className: "humidity", textContent: `${sensor.humidity} %` })));
+    const values = make("p", {},
+      make("span", { className: "temperature" + cold, textContent: degrees(sensor.temperature) }));
+    if (sensor.humidity != null) {
+      values.append(make("span", { className: "humidity", textContent: `${sensor.humidity} %` }));
+    }
+    card.append(values);
   }
   card.append(make("dl", { className: "facts" }, ...facts([
     ["ID", sensor.id + (sensor.channel ? `, channel ${sensor.channel}` : "")],
-    ["Heard", sensor.age_s == null ? null : `${lasting(sensor.age_s)} ago`],
+    ["Pin", sensor.gpio == null ? null : `GPIO ${sensor.gpio}`],
+    [sensor.source === "wired" ? "Read" : "Heard", sensor.age_s == null ? null : `${lasting(sensor.age_s)} ago`],
     ["Battery", sensor.battery_low == null ? null : sensor.battery_low ? "Low" : "OK"],
     ["Signal", sensor.rssi_dbm == null ? null : `${sensor.rssi_dbm} dBm, ${sensor.repeats} of ${sensor.copies} copies good`],
   ])));
@@ -140,15 +149,17 @@ async function showSensors() {
   const { sensors } = await api("sensors");
   el("cards").replaceChildren(...sensors.map(sensorCard));
   el("noSensors").hidden = sensors.length > 0;
-  el("noSensorsText").textContent = status?.accept_any === false
-    ? "Only listed sensors are accepted, and none is listed. Add yours from the Listen page."
-    : "No sensor has been heard since the receiver started. They send about once a minute.";
+  const wired = `No DS18B20 has been found on ${gpios()}. `;
+  el("noSensorsText").textContent = wired + (status?.radio === "off" ? "The radio is off."
+    : status?.radio === "not found" ? "The radio does not answer: check its wiring, or turn it off in Settings."
+      : status?.accept_any === false ? "Only named wireless sensors are accepted, and none is named. Add yours from the Listen page."
+        : "No wireless sensor has been heard since the start. They send about once a minute.");
 }
 
 function heardRow(item) {
   const { reading } = item;
   const main = reading
-    ? `${degrees(reading.temperature)}, ${reading.humidity} %, ID ${reading.id}, channel ${reading.channel}`
+    ? `${degrees(reading.temperature)}, ${reading.humidity} %, ${reading.id}, channel ${reading.channel}`
       + (reading.battery_low ? ", battery low" : "") + (reading.button ? ", button" : "")
     : `Not accepted: ${item.rejected}`;
   const row = make("article", { className: "panel heard" },
@@ -167,6 +178,9 @@ function heardRow(item) {
 async function showHeard() {
   const { heard } = await api("heard");
   el("heardEmpty").hidden = heard.length > 0;
+  el("heardEmpty").textContent = status?.radio === "off" ? "The radio is off in Settings."
+    : status?.radio === "not found" ? "The radio does not answer. Check its wiring."
+      : "Listening. Nothing heard since the start.";
   // The button belongs to the latest packet of a sensor only.
   const seen = new Set();
   for (const item of heard) {
@@ -182,14 +196,14 @@ async function addHeard(id) {
   if (!name) return;
   const { sensors } = await api("settings");
   await api("settings", "PATCH", { sensors: [...sensors, { id, name }] });
-  notify(`${name} is listed` + (status.accept_any ? ". Any other sensor is still accepted too; see Settings." : "."));
+  notify(`${name} is added` + (status.accept_any ? ". Any other sensor is still accepted too; see Settings." : "."));
   await showHeard();
 }
 
 function sensorRow({ id = "", name = "" } = {}) {
   const remove = make("button", { type: "button", textContent: "Remove" });
   const row = make("tr", {},
-    make("td", {}, make("input", { value: id, maxLength: 4, required: true, placeholder: "8B", ariaLabel: "Sensor ID" })),
+    make("td", {}, make("input", { value: id, maxLength: 32, required: true, spellcheck: false, placeholder: "auriol-8B", ariaLabel: "Sensor ID" })),
     make("td", {}, make("input", { value: name, maxLength: 32, required: true, placeholder: "Freezer", ariaLabel: "Sensor name" })),
     make("td", {}, remove));
   remove.addEventListener("click", () => { row.remove(); showTable(); });
@@ -220,6 +234,10 @@ async function loadSettings() {
   el("mqtt_verify").checked = loaded.mqtt.verify;
   showVerify();
   el("esphome").checked = loaded.esphome;
+  el("radio").checked = loaded.radio;
+  el("wiredPins").textContent = gpios();
+  el("wired_interval_s").value = loaded.wired.interval_s;
+  el("wired_retries").value = loaded.wired.retries;
   el("hostname").value = loaded.hostname;
   el("hostname").placeholder = status?.hostname ?? "";
   el("ntp").value = loaded.ntp;
@@ -228,7 +246,7 @@ async function loadSettings() {
 }
 
 function showTopic() {
-  el("topicExample").textContent = `${el("mqtt_topic").value}/8B/state`;
+  el("topicExample").textContent = `${el("mqtt_topic").value}/auriol-8B`;
 }
 
 function showVerify() {
@@ -240,6 +258,8 @@ async function saveSettings() {
     hostname: el("hostname").value.trim(),
     ntp: el("ntp").value.trim(),
     esphome: el("esphome").checked,
+    radio: el("radio").checked,
+    wired: { interval_s: Number(el("wired_interval_s").value), retries: Number(el("wired_retries").value) },
     accept_any: el("accept_any").checked,
     sensors: [...el("sensorRows").children].map((row) => {
       const [id, name] = row.querySelectorAll("input");
@@ -258,14 +278,14 @@ async function saveSettings() {
   }
   const newToken = el("admin_token").value;
   if (newToken) patch.admin_token = newToken;
-  if (!patch.accept_any && !patch.sensors.length
-    && !confirm("Only listed sensors would be accepted, and none is listed. Save anyway?")) return;
+  if (patch.radio && !patch.accept_any && !patch.sensors.some((sensor) => sensor.id.includes("-"))
+    && !confirm("Only named wireless sensors would be accepted, and none is named. Save anyway?")) return;
   if (patch.wifi.ssid !== loaded.wifi.ssid && loaded.wifi.ssid
-    && !confirm(`Move the receiver from ${loaded.wifi.ssid} to ${patch.wifi.ssid || "no network"}?`)) return;
+    && !confirm(`Move the device from ${loaded.wifi.ssid} to ${patch.wifi.ssid || "no network"}?`)) return;
 
   const { restarting } = await api("settings", "PATCH", patch);
   if (newToken) setToken(newToken);
-  notify(restarting ? "Saved. The receiver is restarting." : "Saved.");
+  notify(restarting ? "Saved. The device is restarting." : "Saved.");
   if (!restarting) {
     await refresh();
     await loadSettings();
@@ -285,7 +305,7 @@ function uploadFirmware() {
   return new Promise((resolve, reject) => {
     request.addEventListener("load", () => {
       let reply = {};
-      try { reply = JSON.parse(request.responseText); } catch { /* not from the receiver */ }
+      try { reply = JSON.parse(request.responseText); } catch { /* not from the device */ }
       if (request.status === 200) resolve(reply);
       else reject(new Error(reply.error || `The update failed (${request.status})`));
     });
@@ -337,11 +357,21 @@ function bind() {
   el("config").addEventListener("submit", handle(saveSettings));
   el("update").addEventListener("submit", handle(async () => {
     const { version } = await uploadFirmware();
-    notify(`Version ${version} is installed. The receiver is restarting.`);
+    notify(`Version ${version} is installed. The device is restarting.`);
+  }));
+  el("updateUrl").addEventListener("submit", handle(async () => {
+    el("download").disabled = true;
+    notify("Downloading. This takes a minute.", 200);
+    try {
+      const { version } = await api("firmware/url", "POST", { url: el("firmwareUrl").value.trim() });
+      notify(`Version ${version} is installed. The device is restarting.`);
+    } finally {
+      el("download").disabled = false;
+    }
   }));
   el("restart").addEventListener("click", handle(async () => {
     await api("restart", "POST", {});
-    notify("The receiver is restarting.");
+    notify("The device is restarting.");
   }));
   el("reset").addEventListener("submit", handle(async () => {
     if (el("resetConfirm").value.trim().toLowerCase() !== status?.device) throw new Error("That is not the device ID");

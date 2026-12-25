@@ -16,7 +16,7 @@ use axum::{
 };
 use esp_idf_svc::{io::vfs::MountedEventfs, ota::EspOta};
 use esp_idf_sys as sys;
-use esp32auriol::settings::{MAX_JSON, parse_id};
+use esp32temp::{sensor::SensorId, settings::MAX_JSON};
 use http_body_util::BodyExt;
 use hyper::server::conn::http1;
 use hyper_util::{
@@ -34,6 +34,7 @@ use tokio::{
 
 use super::{
     app::{App, uptime_s, utc},
+    board::MODEL,
     esphome, update,
 };
 
@@ -141,6 +142,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/v1/heard", get(heard))
         .route("/api/v1/settings", get(settings).patch(change_settings))
         .route("/api/v1/firmware", post(firmware))
+        .route("/api/v1/firmware/url", post(firmware_from_url))
         .route("/api/v1/restart", post(restart))
         .route("/api/v1/factory-reset", post(factory_reset))
         .fallback(|| async { Error(StatusCode::NOT_FOUND, "No such resource".into()) })
@@ -211,6 +213,15 @@ fn json_only(headers: &HeaderMap) -> Result<(), Error> {
     }
 }
 
+async fn json_body(headers: &HeaderMap, body: Body) -> Result<Bytes, Error> {
+    json_only(headers)?;
+    match timeout(BODY_TIMEOUT, to_bytes(body, MAX_JSON)).await {
+        Ok(Ok(body)) => Ok(body),
+        Ok(Err(_)) => Err(Error(StatusCode::PAYLOAD_TOO_LARGE, "The request is too large".into())),
+        Err(_) => Err(Error(StatusCode::REQUEST_TIMEOUT, "The request did not arrive".into())),
+    }
+}
+
 async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
     let admin = is_admin(&app, &headers);
     let slot = EspOta::new()
@@ -226,6 +237,7 @@ async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
     let settings = app.settings();
     ok(json!({
         "device": app.id,
+        "chip": MODEL,
         "hostname": app.hostname(),
         "firmware": env!("CARGO_PKG_VERSION"),
         "slot": slot.ok(),
@@ -236,6 +248,12 @@ async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
         "setup": app.setup.load(Relaxed),
         "updating": app.updating.load(Relaxed),
         "accept_any": settings.accept_any,
+        "radio": match (settings.radio, app.radio_found.load(Relaxed)) {
+            (false, _) => "off",
+            (true, false) => "not found",
+            (true, true) => "receiving",
+        },
+        "wired": { "gpios": app.wired_gpios(), "interval_s": settings.wired.interval_s },
         "wifi": {
             "address": app.address(),
             "rssi_dbm": Some(app.wifi_dbm.load(Relaxed)).filter(|dbm| *dbm != 0),
@@ -259,7 +277,11 @@ async fn sensors(State(app): State<Arc<App>>) -> Reply {
 
 async fn sensor(State(app): State<Arc<App>>, Path(id): Path<String>) -> Reply {
     let list = app.with_registry(|r, s| r.published(s, uptime_s()));
-    match parse_id(&id).and_then(|id| list.iter().find(|p| p.id == id)) {
+    match id
+        .parse::<SensorId>()
+        .ok()
+        .and_then(|id| list.iter().find(|p| p.id == id))
+    {
         Some(sensor) => ok(sensor.json()),
         None => Err(Error(StatusCode::NOT_FOUND, "No such sensor".into())),
     }
@@ -282,17 +304,7 @@ async fn settings(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
 
 async fn change_settings(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Reply {
     admin(&app, &headers)?;
-    json_only(&headers)?;
-    let body: Bytes = match timeout(BODY_TIMEOUT, to_bytes(body, MAX_JSON)).await {
-        Ok(Ok(body)) => body,
-        Ok(Err(_)) => {
-            return Err(Error(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "The settings are too large".into(),
-            ));
-        }
-        Err(_) => return Err(Error(StatusCode::REQUEST_TIMEOUT, "The request did not arrive".into())),
-    };
+    let body = json_body(&headers, body).await?;
     let effect = app
         .change_settings(&body)
         .map_err(|e| Error(StatusCode::UNPROCESSABLE_ENTITY, e))?;
@@ -301,16 +313,15 @@ async fn change_settings(State(app): State<Arc<App>>, headers: HeaderMap, body: 
 
 async fn firmware(State(app): State<Arc<App>>, request: Request) -> Reply {
     admin(&app, request.headers())?;
-    let refused = |e| Error(StatusCode::UNPROCESSABLE_ENTITY, e);
-    let update = update::start(app).map_err(|e| Error(StatusCode::CONFLICT, e))?;
+    let (data, outcome) = update::upload(app).map_err(|e| Error(StatusCode::CONFLICT, e))?;
     let mut body = request.into_body();
     let mut interrupted = false;
     loop {
         match timeout(BODY_TIMEOUT, body.frame()).await {
             Ok(Some(Ok(frame))) => {
-                let Ok(data) = frame.into_data() else { continue };
+                let Ok(piece) = frame.into_data() else { continue };
                 // A copy, since each piece would keep the whole read buffer it is part of.
-                if update.data.send(Bytes::copy_from_slice(&data)).await.is_err() {
+                if data.send(Bytes::copy_from_slice(&piece)).await.is_err() {
                     break; // refused; the result says why
                 }
             }
@@ -321,8 +332,34 @@ async fn firmware(State(app): State<Arc<App>>, request: Request) -> Reply {
             }
         }
     }
-    drop(update.data);
-    match update.result.await {
+    drop(data);
+    installed(outcome, interrupted).await
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Source {
+    url: String,
+}
+
+async fn firmware_from_url(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Reply {
+    admin(&app, &headers)?;
+    let refused = |e: &str| Error(StatusCode::UNPROCESSABLE_ENTITY, e.into());
+    let body = json_body(&headers, body).await?;
+    let source: Source = serde_json::from_slice(&body).map_err(|_| refused("Send {\"url\": \"...\"}"))?;
+    let url = source.url.trim();
+    if !(url.starts_with("http://") || url.starts_with("https://")) || url.len() > 512 {
+        return Err(refused(
+            "The URL must start with http:// or https:// and have at most 512 characters",
+        ));
+    }
+    let outcome = update::download(app, url.into()).map_err(|e| Error(StatusCode::CONFLICT, e))?;
+    installed(outcome, false).await
+}
+
+async fn installed(outcome: update::Outcome, interrupted: bool) -> Reply {
+    let refused = |e| Error(StatusCode::UNPROCESSABLE_ENTITY, e);
+    match outcome.await {
         Ok(Ok(version)) => ok(json!({ "version": version, "restarting": true })),
         Ok(Err(e)) if !interrupted => Err(refused(e)),
         Ok(Err(e)) => Err(refused(format!("The upload was interrupted: {e}"))),

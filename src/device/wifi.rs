@@ -15,21 +15,26 @@ use esp_idf_svc::{
     mdns::EspMdns,
     netif::{EspNetif, NetifConfiguration},
     ota::EspOta,
+    ping::{self, EspPing},
     sntp::{EspSntp, SntpConf},
     wifi::{AccessPointConfiguration, AuthMethod, ClientConfiguration, Configuration, EspWifi, WifiDriver, WifiEvent},
 };
 use esp_idf_sys::{self as sys, esp};
-use esp32auriol::settings::{Settings, Wifi};
+use esp32temp::settings::{Settings, Wifi};
 use log::{info, warn};
 
-use super::app::{App, uptime_s};
+use super::{
+    app::{App, uptime_s},
+    board::NAME,
+};
 
 const SETUP_ADDRESS: Ipv4Addr = Ipv4Addr::new(10, 42, 42, 1);
 /// Not a secret: it is in the README. It only keeps what is typed during setup from being sent in the clear.
-const SETUP_PASSWORD: &str = "auriolsetup";
+const SETUP_PASSWORD: &str = "esp32temp";
 /// A device with settings leaves the setup network by itself.
 const SETUP_FOR_S: u64 = 900;
 const JOIN_TIMEOUT: Duration = Duration::from_secs(20);
+const PING_EVERY: Duration = Duration::from_secs(300);
 
 pub fn run(modem: Modem<'static>, app: &App) -> anyhow::Result<()> {
     let events = EspSystemEventLoop::take()?;
@@ -94,7 +99,7 @@ fn client_address(w: &Wifi, host: &str) -> anyhow::Result<ipv4::ClientConfigurat
 }
 
 fn serve_setup(wifi: &mut EspWifi, app: &App) -> anyhow::Result<()> {
-    let name = format!("auriol-setup-{}", app.id);
+    let name = format!("esp32temp-setup-{}", app.id);
     wifi.set_configuration(&Configuration::AccessPoint(AccessPointConfiguration {
         ssid: name.as_str().try_into().map_err(|_| anyhow!("setup network name"))?,
         password: SETUP_PASSWORD.try_into().map_err(|_| anyhow!("setup password"))?,
@@ -122,6 +127,8 @@ fn stay_connected(wifi: &mut EspWifi, app: &App, settings: &Settings, host: &str
         }
         let started = Instant::now();
         let mut joined = false;
+        let mut pinged = Instant::now();
+        let mut answers = false;
         loop {
             sleep(Duration::from_millis(300));
             let up = wifi.driver().is_sta_connected().unwrap_or(false);
@@ -154,14 +161,36 @@ fn stay_connected(wifi: &mut EspWifi, app: &App, settings: &Settings, host: &str
                             .ok();
                     }
                 }
+                Some(_) if pinged.elapsed() > PING_EVERY => {
+                    pinged = Instant::now();
+                    let answered = gateway_answers(wifi.sta_netif());
+                    // Some gateways never answer, so only a change counts.
+                    if answers && !answered {
+                        warn!("Wi-Fi: the gateway no longer answers, joining again");
+                        break;
+                    }
+                    answers = answered;
+                }
                 None if joined || started.elapsed() > JOIN_TIMEOUT => break,
                 _ => {}
             }
         }
         app.wifi_dbm.store(0, Relaxed);
+        app.set_address(None);
         let _ = wifi.disconnect();
         sleep(Duration::from_secs(2));
     }
+}
+
+fn gateway_answers(netif: &EspNetif) -> bool {
+    let result = netif.get_ip_info().and_then(|info| {
+        let count = ping::Configuration {
+            count: 3,
+            ..Default::default()
+        };
+        EspPing::new(netif.get_index()).ping(info.subnet.gateway, &count)
+    });
+    result.is_ok_and(|summary| summary.received > 0)
 }
 
 fn configure(wifi: &mut EspWifi, w: &Wifi) -> anyhow::Result<()> {
@@ -216,13 +245,13 @@ fn announce(app: &App, settings: &Settings, host: &str) -> anyhow::Result<EspMdn
     mdns.add_service(None, "_http", "_tcp", 80, &[])?;
     if settings.esphome {
         let mac = app.mac.replace(':', "").to_lowercase();
-        let friendly = format!("Auriol receiver {}", app.id);
+        let friendly = format!("esp32temp {}", app.id);
         let details = [
             ("friendly_name", friendly.as_str()),
             ("version", env!("CARGO_PKG_VERSION")),
             ("mac", &mac),
             ("platform", "ESP32"),
-            ("board", "esp32-c3"),
+            ("board", NAME),
             ("network", "wifi"),
         ];
         mdns.add_service(None, "_esphomelib", "_tcp", super::esphome::PORT, &details)?;

@@ -1,14 +1,22 @@
-//! Writes an uploaded firmware image to the inactive slot.
+//! Writes a firmware image, uploaded or from a URL, to the inactive slot.
 
 use std::{
     ffi::CStr,
     sync::{Arc, atomic::Ordering::Relaxed},
+    thread::sleep,
+    time::{Duration, Instant},
 };
 
 use axum::body::Bytes;
-use esp_idf_svc::ota::{EspFirmwareInfoLoad, EspOta};
+use esp_idf_svc::{
+    http::{
+        Method,
+        client::{Configuration, EspHttpConnection, FollowRedirectsPolicy},
+    },
+    ota::{EspFirmwareInfoLoad, EspOta},
+};
 use esp_idf_sys as sys;
-use esp32auriol::update_allowed;
+use esp32temp::update_allowed;
 use log::info;
 use tokio::sync::{mpsc, oneshot};
 
@@ -16,23 +24,92 @@ use super::{app::App, spawn_once};
 
 /// First byte of every ESP image.
 const IMAGE_MAGIC: u8 = 0xE9;
+/// Where the image header names the chip, as two bytes.
+const CHIP_ID_AT: usize = 12;
 
-/// The image is written on a task of its own: erasing flash takes long and would stall the web server.
-pub struct Update {
-    pub data: mpsc::Sender<Bytes>,
-    /// The new version, or why the image was refused.
-    pub result: oneshot::Receiver<Result<String, String>>,
+/// The new version, or why the image was refused.
+pub type Outcome = oneshot::Receiver<Result<String, String>>;
+
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(200);
+
+/// Takes an image piece by piece.
+pub fn upload(app: Arc<App>) -> Result<(mpsc::Sender<Bytes>, Outcome), String> {
+    let (data, mut chunks) = mpsc::channel(1);
+    let outcome = start(app, 8 * 1024, move || write(|| Ok(chunks.blocking_recv())))?;
+    Ok((data, outcome))
 }
 
-pub fn start(app: Arc<App>) -> Result<Update, String> {
+pub fn download(app: Arc<App>, url: String) -> Result<Outcome, String> {
+    // A TLS handshake runs on this stack.
+    start(app.clone(), 12 * 1024, move || {
+        let started = Instant::now();
+        // MQTT over TLS makes room for this.
+        while app.mqtt_online.load(Relaxed)
+            && app.with_settings(|s| s.mqtt.tls())
+            && started.elapsed() < Duration::from_secs(5)
+        {
+            sleep(Duration::from_millis(100));
+        }
+        let mut connection = open(url)?;
+        write(|| {
+            anyhow::ensure!(started.elapsed() < DOWNLOAD_TIMEOUT, "The download took too long");
+            let mut data = vec![0; 4096];
+            let n = connection.read(&mut data).map_err(failed)?;
+            data.truncate(n);
+            Ok((n > 0).then(|| data.into()))
+        })
+    })
+}
+
+fn failed(e: sys::EspError) -> anyhow::Error {
+    anyhow::anyhow!("The download failed: {e}")
+}
+
+/// Follows redirects with a new connection each time. ESP-IDF's client crashes if one is reused after a reply with a body.
+fn open(mut url: String) -> anyhow::Result<EspHttpConnection> {
+    for _ in 0..5 {
+        let mut connection = EspHttpConnection::new(&Configuration {
+            timeout: Some(Duration::from_secs(20)),
+            follow_redirects_policy: FollowRedirectsPolicy::FollowNone,
+            crt_bundle_attach: Some(sys::esp_crt_bundle_attach),
+            // For the long addresses that download servers redirect to.
+            buffer_size: Some(2048),
+            buffer_size_tx: Some(2048),
+            ..Default::default()
+        })?;
+        connection.initiate_request(Method::Get, &url, &[]).map_err(failed)?;
+        connection.initiate_response().map_err(failed)?;
+        match connection.status() {
+            200 => return Ok(connection),
+            301 | 302 | 303 | 307 | 308 => {
+                let next = connection.header("Location").unwrap_or_default().to_owned();
+                let allowed = next.starts_with("https://") || next.starts_with("http://") && url.starts_with("http://");
+                anyhow::ensure!(
+                    allowed,
+                    "The server redirects to an address that is not accepted: {next:?}"
+                );
+                info!("Update: redirected to {next}");
+                url = next;
+            }
+            status => anyhow::bail!("The server answered with status {status}"),
+        }
+    }
+    anyhow::bail!("The server redirects too many times")
+}
+
+/// The image is written on a task of its own: erasing flash takes long and would stall the web server.
+fn start(
+    app: Arc<App>,
+    stack: usize,
+    work: impl FnOnce() -> anyhow::Result<String> + Send + 'static,
+) -> Result<Outcome, String> {
     if app.updating.swap(true, Relaxed) {
         return Err("An update is already running".into());
     }
-    let (data, chunks) = mpsc::channel(1);
     let (done, result) = oneshot::channel();
     let task = app.clone();
-    let spawned = spawn_once(c"update", 8 * 1024, move || {
-        let outcome = write(chunks).map_err(|e| format!("{e:#}"));
+    let spawned = spawn_once(c"update", stack, move || {
+        let outcome = work().map_err(|e| format!("{e:#}"));
         match &outcome {
             Ok(version) => {
                 info!("Update: version {version} written");
@@ -47,15 +124,14 @@ pub fn start(app: Arc<App>) -> Result<Update, String> {
         app.updating.store(false, Relaxed);
         return Err(format!("The update could not start: {e}"));
     }
-    Ok(Update { data, result })
+    Ok(result)
 }
 
-fn write(mut chunks: mpsc::Receiver<Bytes>) -> anyhow::Result<String> {
+/// `next` gives the next piece of the image, and None at its end.
+fn write(mut next: impl FnMut() -> anyhow::Result<Option<Bytes>>) -> anyhow::Result<String> {
     let mut start = Vec::new();
     let version = loop {
-        let chunk = chunks
-            .blocking_recv()
-            .ok_or_else(|| anyhow::anyhow!("The file is not a firmware image"))?;
+        let chunk = next()?.ok_or_else(|| anyhow::anyhow!("The file is not a firmware image"))?;
         start.extend_from_slice(&chunk);
         anyhow::ensure!(start.first() == Some(&IMAGE_MAGIC), "The file is not a firmware image");
         if let Some(info) = EspFirmwareInfoLoad.fetch_native(&start) {
@@ -69,6 +145,12 @@ fn write(mut chunks: mpsc::Receiver<Bytes>) -> anyhow::Result<String> {
             let name = text(&info.app_desc.project_name)?;
             let version = text(&info.app_desc.version)?;
             anyhow::ensure!(name == env!("CARGO_PKG_NAME"), "This is firmware for {name:?}");
+            let chip = u16::from_le_bytes([start[CHIP_ID_AT], start[CHIP_ID_AT + 1]]);
+            anyhow::ensure!(
+                u32::from(chip) == sys::CONFIG_IDF_FIRMWARE_CHIP_ID,
+                "This firmware is for another chip than the {}",
+                super::board::MODEL
+            );
             let current = env!("CARGO_PKG_VERSION");
             anyhow::ensure!(
                 update_allowed(current, &version),
@@ -84,7 +166,7 @@ fn write(mut chunks: mpsc::Receiver<Bytes>) -> anyhow::Result<String> {
     let mut update = ota.initiate_update_with_known_size(sys::OTA_WITH_SEQUENTIAL_WRITES as usize)?;
     update.write(&start)?;
     drop(start);
-    while let Some(chunk) = chunks.blocking_recv() {
+    while let Some(chunk) = next()? {
         update.write(&chunk)?;
     }
     // Verifies the checksum of the image, so an incomplete upload is refused here.

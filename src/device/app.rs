@@ -3,7 +3,7 @@
 use std::{
     net::Ipv4Addr,
     sync::{
-        Mutex, MutexGuard, PoisonError,
+        Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::Relaxed},
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -11,12 +11,14 @@ use std::{
 
 use esp_idf_svc::nvs::{EspCustomNvs, EspCustomNvsPartition};
 use esp_idf_sys as sys;
-use esp32auriol::{
+use esp32temp::{
     esphome::View,
     registry::Registry,
     settings::{Effect, MAX_JSON, Settings},
 };
 use log::{info, warn};
+
+use super::board::MODEL;
 
 const SETTINGS_KEY: &str = "settings";
 const SETUP_KEY: &str = "setup_once";
@@ -32,6 +34,9 @@ pub struct App {
     pub wifi_dbm: AtomicI32,
     /// The setup access point is on.
     pub setup: AtomicBool,
+    /// The CC1101 answered.
+    pub radio_found: AtomicBool,
+    wired_gpios: OnceLock<Vec<u8>>,
     pub mqtt_online: AtomicBool,
     /// The MQTT settings changed: end the session and start with the new ones.
     pub mqtt_changed: AtomicBool,
@@ -57,12 +62,16 @@ pub fn utc() -> Option<u64> {
 
 impl App {
     pub fn new() -> anyhow::Result<Self> {
-        let store = EspCustomNvs::new(EspCustomNvsPartition::take("settings")?, "auriol", true)?;
+        let store = EspCustomNvs::new(EspCustomNvsPartition::take("settings")?, "esp32temp", true)?;
         let mut buffer = vec![0; MAX_JSON];
         let settings = match store.get_blob(SETTINGS_KEY, &mut buffer)? {
             None => {
                 info!("No settings stored, using defaults");
-                Settings::default()
+                let mut settings = Settings::default();
+                // From the environment of the build, if set there.
+                settings.wifi.ssid = option_env!("WIFI_SSID").unwrap_or_default().into();
+                settings.wifi.password = option_env!("WIFI_PASS").unwrap_or_default().into();
+                settings
             }
             Some(json) => serde_json::from_slice(json).unwrap_or_else(|e| {
                 // Without the network password the device then opens its setup network.
@@ -82,6 +91,8 @@ impl App {
             address: Mutex::default(),
             wifi_dbm: AtomicI32::new(0),
             setup: AtomicBool::new(false),
+            radio_found: AtomicBool::new(false),
+            wired_gpios: OnceLock::new(),
             mqtt_online: AtomicBool::new(false),
             mqtt_changed: AtomicBool::new(false),
             esphome_clients: AtomicU32::new(0),
@@ -107,7 +118,7 @@ impl App {
     pub fn hostname(&self) -> String {
         self.with_settings(|s| {
             if s.hostname.is_empty() {
-                format!("auriol-{}", self.id)
+                format!("esp32temp-{}", self.id)
             } else {
                 s.hostname.clone()
             }
@@ -120,6 +131,15 @@ impl App {
 
     pub fn set_address(&self, address: Option<Ipv4Addr>) {
         *lock(&self.address) = address;
+    }
+
+    /// The pins searched for wired sensors.
+    pub fn wired_gpios(&self) -> &[u8] {
+        self.wired_gpios.get().map_or(&[], Vec::as_slice)
+    }
+
+    pub fn set_wired_gpios(&self, gpios: Vec<u8>) {
+        let _ = self.wired_gpios.set(gpios);
     }
 
     /// Applies and stores a JSON patch. An error message is for the user.
@@ -176,10 +196,11 @@ impl App {
     pub fn view(&self) -> View {
         View {
             name: self.hostname(),
-            friendly_name: format!("Auriol receiver {}", self.id),
+            friendly_name: format!("esp32temp {}", self.id),
             mac: self.mac.clone(),
             uptime_s: uptime_s(),
             wifi_dbm: Some(self.wifi_dbm.load(Relaxed)).filter(|dbm| *dbm != 0),
+            model: MODEL,
             sensors: self.with_registry(|r, s| r.published(s, uptime_s())),
         }
     }

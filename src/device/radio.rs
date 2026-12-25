@@ -54,28 +54,31 @@ pub struct Radio<'a> {
 }
 
 impl<'a> Radio<'a> {
+    pub fn new(spi: SpiDeviceDriver<'a, &'a SpiDriver<'a>>) -> Self {
+        Self { spi }
+    }
+
     /// Resets and configures the chip, then starts receiving.
-    pub fn new(spi: SpiDeviceDriver<'a, &'a SpiDriver<'a>>) -> anyhow::Result<Self> {
-        let mut radio = Self { spi };
-        radio.strobe(Command::SRES)?;
+    pub fn start(&mut self) -> anyhow::Result<()> {
+        self.strobe(Command::SRES)?;
         Ets::delay_us(2000);
-        let (part, version) = (radio.status(Status::PARTNUM)?, radio.status(Status::VERSION)?);
+        let (part, version) = (self.status(Status::PARTNUM)?, self.status(Status::VERSION)?);
         log::info!("CC1101: PARTNUM=0x{part:02X} VERSION=0x{version:02X}");
         anyhow::ensure!(!matches!(version, 0x00 | 0xFF), "no CC1101 answers on SPI");
         for &(register, value) in PROFILE {
-            radio.write(register, value)?;
+            self.write(register, value)?;
         }
         for &(register, value) in PROFILE {
             // Calibration has not run yet, so even the FSCAL registers still read back as written.
-            let got = LowLevelCc1101::new(&mut radio.spi)?.read_register(register)?;
+            let got = LowLevelCc1101::new(&mut self.spi)?.read_register(register)?;
             anyhow::ensure!(
                 got == value,
                 "CC1101 {register:?} reads 0x{got:02X}, wrote 0x{value:02X}"
             );
         }
-        radio.receive(CENTER_HZ)?;
+        self.receive(CENTER_HZ)?;
         log::info!("CC1101: {} registers verified, receiving", PROFILE.len());
-        Ok(radio)
+        Ok(())
     }
 
     /// Tunes, calibrates and returns once the receiver runs. Takes about 1 ms.
