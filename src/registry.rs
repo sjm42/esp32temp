@@ -85,7 +85,7 @@ pub struct Registry {
 impl Registry {
     /// A transmission received by radio.
     pub fn record(&mut self, r: Reception) -> Result<Reading, Reject> {
-        let result = Reading::accept(r.bits, r.repeats).and_then(|reading| self.nexus_or_rubicson(reading, &r));
+        let result = Reading::accept(r.bits, r.repeats).and_then(|reading| self.nexus_or_other(reading, &r));
         self.seq += 1;
         self.heard.truncate(MAX_HEARD - 1);
         self.heard.push_front(Heard {
@@ -98,6 +98,12 @@ impl Registry {
             result,
         });
         let reading = result?;
+        if reading.model == Model::Bresser {
+            // Its first packet was taken for a Nexus, a second ago.
+            let model = Model::Nexus;
+            let twin = Reading { model, ..reading }.sensor();
+            self.radio.retain(|s| s.id != twin);
+        }
         let link = Link::Radio {
             dbm: r.dbm,
             repeats: r.repeats,
@@ -107,8 +113,9 @@ impl Registry {
         Ok(reading)
     }
 
-    /// These two differ only in the last byte, which can fit both by chance. A sensor heard lately tells which one it is.
-    fn nexus_or_rubicson(&self, reading: Reading, r: &Reception) -> Result<Reading, Reject> {
+    /// A packet of a Nexus can also be from a Rubicson, which differs only in the last byte, or from a Bresser, which sends one
+    /// along with its own. A sensor heard lately tells which one it is.
+    fn nexus_or_other(&self, reading: Reading, r: &Reception) -> Result<Reading, Reject> {
         let known = |id| {
             let mut sensors = self.radio.iter();
             sensors.any(|s| s.id == id && r.at_s.saturating_sub(s.at_s) <= OFFLINE_AFTER_S)
@@ -118,11 +125,11 @@ impl Registry {
         {
             return Ok(nexus);
         }
-        let rubicson = Reading {
-            model: Model::Rubicson,
-            ..reading
-        };
-        if reading.model == Model::Nexus && known(rubicson.sensor()) && !known(reading.sensor()) {
+        let other = |model| Reading { model, ..reading }.sensor();
+        if reading.model == Model::Nexus && known(other(Model::Bresser)) {
+            return Err(Reject::Twin);
+        }
+        if reading.model == Model::Nexus && known(other(Model::Rubicson)) && !known(reading.sensor()) {
             return Err(Reject::Checksum);
         }
         Ok(reading)
@@ -565,5 +572,30 @@ pub(crate) mod tests {
         let mut registry = Registry::default();
         assert_eq!(id(registry.record(nexus(0, 0))), Ok(("nexus-1-2C".into(), None)));
         assert_eq!(id(registry.record(nexus(101, 0))), Err(Reject::Checksum));
+    }
+
+    #[test]
+    fn a_bresser_is_one_sensor() {
+        let first = |at_s| Reception {
+            bits: Bits {
+                value: 0xB_580F_0F0E,
+                len: 36,
+                ..Bits::default()
+            },
+            ..reception(0, at_s)
+        };
+        let second = |at_s| Reception {
+            bits: Bits {
+                value: 0x16A_2CE8_1C9A,
+                len: 41,
+                coding: Coding::Pulses,
+            },
+            ..reception(0, at_s)
+        };
+        let mut registry = Registry::default();
+        assert!(registry.record(first(0)).is_ok_and(|r| r.model == Model::Nexus));
+        assert!(registry.record(second(1)).is_ok_and(|r| r.model == Model::Bresser));
+        assert_eq!(registry.record(first(60)), Err(Reject::Twin));
+        assert_eq!(registry.radio.len(), 1);
     }
 }

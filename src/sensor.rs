@@ -24,12 +24,15 @@ pub enum Model {
     GtWt03,
     /// Sold under several names, Clas Ohlson 36-9236 among them. Some measure no humidity.
     Nexus,
+    /// Bresser 3CH and others, Clas Ohlson 36-6720 among them
+    Bresser,
     /// Sold under several names, Altronics X7064A and Horisont 193006 among them
     Emax,
 }
 
 impl Model {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
+        Self::Bresser,
         Self::Nexus,
         Self::Auriol,
         Self::Rubicson,
@@ -46,6 +49,7 @@ impl Model {
             Self::Prologue => "prologue",
             Self::GtWt03 => "gtwt03",
             Self::Nexus => "nexus",
+            Self::Bresser => "bresser",
             Self::Emax => "emax",
         }
     }
@@ -58,15 +62,19 @@ impl Model {
             Self::Prologue => ("Prologue", "compatible"),
             Self::GtWt03 => ("Globaltronics", "GT-WT-03 compatible"),
             Self::Nexus => ("Nexus", "compatible"),
+            Self::Bresser => ("Bresser", "3CH compatible"),
             Self::Emax => ("Emax", "compatible"),
         }
     }
 
     /// Whether the channel is part of the ID. A Prologue often chooses another ID when it starts, from only a few, so that
-    /// two of them can have the same. A GT-WT-03 keeps its own, but there are only 256. An Emax and a Nexus choose another one with
-    /// new batteries, and then only the channel tells two of them apart.
+    /// two of them can have the same. A GT-WT-03 and a Bresser keep their own, but there are only 256. An Emax and a Nexus
+    /// choose another one with new batteries, and then only the channel tells two of them apart.
     fn by_channel(self) -> bool {
-        matches!(self, Self::Prologue | Self::GtWt03 | Self::Nexus | Self::Emax)
+        matches!(
+            self,
+            Self::Prologue | Self::GtWt03 | Self::Nexus | Self::Emax | Self::Bresser
+        )
     }
 
     /// Whether it chooses another ID when it starts. An Auriol keeps its own.
@@ -77,7 +85,7 @@ impl Model {
     /// Hex digits in an ID.
     fn digits(self) -> usize {
         match self {
-            Self::Auriol | Self::Rubicson | Self::Prologue | Self::GtWt03 | Self::Nexus => 2,
+            Self::Auriol | Self::Rubicson | Self::Prologue | Self::GtWt03 | Self::Nexus | Self::Bresser => 2,
             Self::Emax => 3,
         }
     }
@@ -122,7 +130,7 @@ impl SensorId {
 
     pub fn has_humidity(self) -> bool {
         match self {
-            Self::Radio(model, _) | Self::Any(model, _) => model != Model::Rubicson,
+            Self::Radio(model, _) | Self::Any(model, _) => !matches!(model, Model::Rubicson | Model::Bresser),
             Self::Wired(_) => false,
         }
     }

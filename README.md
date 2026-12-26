@@ -9,6 +9,7 @@ Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
 - **Prologue** compatible temperature and humidity sensors, such as Biltema 84-0820 and 84-0871, with the same radio
 - **Globaltronics GT-WT-03** compatible temperature and humidity sensors, such as Biltema 84-0807, with the same radio
 - **Nexus** compatible temperature and humidity sensors, such as Clas Ohlson 36-9236, with the same radio
+- **Bresser 3CH** compatible temperature sensors, such as Clas Ohlson 36-6720, with the same radio
 - **Emax** compatible temperature and humidity sensors, such as Horisont 193006, with the same radio although they use FSK
 
 The devices, with pictures, are in [Supported hardware](docs/supported-hardware.md).
@@ -94,8 +95,9 @@ therefore include the channel, as in `prologue-1-96`. **`prologue-1-XX` stands f
 it keeps its name, topics and history when the ID changes. Give each of your sensors its own channel. A neighbour's sensor on
 the same channel would be mixed up with yours.
 
-The IDs of GT-WT-03 sensors are written the same way, as `gtwt03-1-59` or `gtwt03-1-XX`. They stay the same when the
-batteries are replaced, but with only 256 different ones a neighbour's sensor can have the same.
+The IDs of GT-WT-03 and Bresser sensors are written the same way, as `gtwt03-1-59` and `bresser-1-47`, or `gtwt03-1-XX` and
+`bresser-1-XX`. They stay the same when the batteries are replaced, but with only 256 different ones a neighbour's sensor can
+have the same.
 
 Those of Nexus and Emax sensors are written as `nexus-1-2C` and `emax-1-47B`, or `nexus-1-XX` and `emax-1-XX`, and change
 when the batteries are replaced.
@@ -244,6 +246,8 @@ most 100. Both can be wrong: the humidity of a Nexus is that check byte once in 
 look like a Nexus. So if only one of the two has been heard with this ID in the last 10 minutes, it is that one. In addition,
 3 identical copies are needed.
 
+A packet with the ID and channel of a [Bresser](#bresser-protocol) heard in the last 10 minutes is left out, as those send both.
+
 A humidity of 0 is taken for a sensor that does not measure it. That, and the whole protocol, is described in
 [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/nexus.c).
 
@@ -294,6 +298,28 @@ needs 3 identical copies too.
 
 What is "known" is from the description in [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/gt_wt_03.c),
 and so is the check byte.
+
+## Bresser protocol
+
+Sent by the Clas Ohlson 36-6720, and originally by the Bresser 3CH. The pulses are nearly those of the
+[GT-WT-03](#gt-wt-03-protocol), and the packets have the same length. The check byte tells which one it is.
+
+| Bits | Field              | Observed with a Clas Ohlson 36-6720                      |
+|------|--------------------|----------------------------------------------------------|
+| 8    | ID                 | 0xB5 and 0x47 from two sensors. Stays the same without batteries |
+| 1    | Battery low        | 0, also with 2.57 V. Known to be 1 when low              |
+| 1    | Test button        | 0                                                        |
+| 2    | Channel            | 1                                                        |
+| 12   | Temperature        | Tenths of a degree Fahrenheit, plus 900. Matches the display after conversion to Celsius |
+| 8    | Humidity in %      | Wrong: 10 to 14 in a room with 30 %, and lower when breathed on. Left out |
+| 8    | Check byte         | Sum of the four bytes before it                          |
+| 1    | None               | 0                                                        |
+
+The Clas Ohlson 36-6720 sends each reading twice: first some 10 packets of the [Nexus protocol](#nexus-protocol), and 0.9 s
+later some 24 of this one, with the same ID. Only these are used, as they have a check byte. Before the first of them has been
+received, the sensor can show up as a Nexus for a second.
+
+What is "known" is from the description in [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/bresser_3ch.c).
 
 ## Emax protocol
 

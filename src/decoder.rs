@@ -17,6 +17,8 @@ pub const AURIOL_BITS: u32 = 37;
 pub const PROLOGUE_BITS: u32 = 36;
 /// The last bit has no meaning.
 pub const GTWT03_BITS: u32 = 41;
+/// The same coding and length. The check byte tells them apart.
+pub const BRESSER_BITS: u32 = 41;
 pub const MIN_REPEATS: usize = 3;
 
 const MAX_BITS: u32 = 128;
@@ -383,6 +385,8 @@ pub enum Reject {
     Temperature(i16),
     Checksum,
     Type(u8),
+    /// Sent by a Bresser along with its own packet.
+    Twin,
 }
 
 impl fmt::Display for Reject {
@@ -394,6 +398,7 @@ impl fmt::Display for Reject {
             Self::Humidity(h) => write!(f, "humidity {h} % is over 100 %"),
             Self::Temperature(t) => write!(f, "temperature {:.1} C is out of range", f32::from(*t) / 10.0),
             Self::Checksum => write!(f, "wrong checksum"),
+            Self::Twin => write!(f, "the same sensor sends this in another form too"),
             Self::Type(t) => write!(f, "type is {t} instead of 5 or 9"),
         }
     }
@@ -508,7 +513,7 @@ impl Reading {
         }
         let field = |shift: u32, width: u32| (bits.value >> shift & ((1 << width) - 1)) as u16;
         if field(1, 8) as u8 != gtwt03_check((bits.value >> 9) as u32) {
-            return Err(Reject::Checksum);
+            return Self::parse_bresser(bits);
         }
         let humidity = match field(25, 8) as u8 {
             HUMIDITY_HIGH => 100,
@@ -528,6 +533,37 @@ impl Reading {
             channel: field(21, 2) as u8 + 1,
             temp_x10,
             humidity: Some(humidity),
+            trailing: None,
+        })
+    }
+
+    /// id:8 low:1 button:1 channel:2 temp:12 humidity:8 check:8 and one more bit
+    ///
+    /// The humidity is left out: the only sensor known sends a wrong one, and does not claim to measure it.
+    fn parse_bresser(bits: Bits) -> Result<Self, Reject> {
+        if bits.len != BRESSER_BITS {
+            return Err(Reject::Length(bits.len));
+        }
+        let field = |shift: u32, width: u32| (bits.value >> shift & ((1 << width) - 1)) as u16;
+        let sum = (1..=4).fold(0u8, |sum, byte| sum.wrapping_add(field(1 + 8 * byte, 8) as u8));
+        let channel = field(29, 2) as u8;
+        // A packet of zeros has a right check byte. It has no channel, though.
+        if field(1, 8) as u8 != sum || channel == 0 {
+            return Err(Reject::Checksum);
+        }
+        // Tenths of a degree Fahrenheit, plus 900. Rounded to tenths of a degree Celsius.
+        let temp_x10 = ((f32::from(field(17, 12)) - 900.0 - 320.0) / 1.8).round() as i16;
+        if !(-500..=700).contains(&temp_x10) {
+            return Err(Reject::Temperature(temp_x10));
+        }
+        Ok(Self {
+            model: Model::Bresser,
+            id: field(33, 8),
+            battery_ok: field(32, 1) == 0,
+            button: field(31, 1) == 1,
+            channel,
+            temp_x10,
+            humidity: None,
             trailing: None,
         })
     }
@@ -942,6 +978,35 @@ mod tests {
             assert_eq!(r.sensor().to_string(), "nexus-1-2C");
             assert_eq!((r.temp_x10, r.humidity, r.battery_ok), (temp_x10, Some(humidity), true));
         }
+    }
+
+    /// Received from a Clas Ohlson 36-6720 when its display showed 23.6 and 24.5 C.
+    #[test]
+    fn accepts_captures_from_a_bresser() {
+        for (value, temp_x10) in [
+            (0x16A2CD81C8A, 236),
+            (0x16A2CE81C9A, 240),
+            (0x16A2CFA1CAC, 245),
+            (0x16A2D0C1ABC, 250),
+        ] {
+            let sent = Bits { value, ..GTWT03 };
+            assert_eq!(decode(&transmit(sent, 20))[0].best(), Some((sent, 20)));
+            let r = Reading::accept(sent, 20).unwrap();
+            assert_eq!(r.sensor().to_string(), "bresser-1-B5");
+            assert_eq!(
+                (r.channel, r.temp_x10, r.humidity, r.button, r.battery_ok),
+                (1, temp_x10, None, false, true)
+            );
+            for bit in 1..41 {
+                let damaged = Bits {
+                    value: value ^ 1 << bit,
+                    ..GTWT03
+                };
+                assert!(Reading::parse(damaged).is_err(), "{bit}");
+            }
+        }
+        // All zeros have the right sum.
+        assert!(Reading::parse(Bits { value: 0, ..GTWT03 }).is_err());
     }
 
     #[test]

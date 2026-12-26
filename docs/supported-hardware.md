@@ -13,6 +13,7 @@
 | [Horisont 193002](#horisont-193002)                         | 433 MHz, temperature               | Supported        |
 | [Horisont 193006](#horisont-193006)                         | 433 MHz, temperature and humidity  | Supported        |
 | [Clas Ohlson 36-9236](#clas-ohlson-36-9236)                 | 433 MHz, temperature and humidity  | Supported        |
+| [Clas Ohlson 36-6720](#clas-ohlson-36-6720)                 | 433 MHz, temperature               | Supported        |
 
 Wiring of the DS18B20 and the radio, and the radio protocols, are in the [README](../README.md).
 
@@ -278,3 +279,31 @@ It uses the [Nexus protocol](../README.md#nexus-protocol), so its ID is written 
 | <a href="hardware/clas-ohlson-36-9236-front.jpg"><img src="hardware/clas-ohlson-36-9236-front.jpg" height="200" alt="Front"></a> | <a href="hardware/clas-ohlson-36-9236-back.jpg"><img src="hardware/clas-ohlson-36-9236-back.jpg" height="200" alt="Back"></a> | <a href="hardware/clas-ohlson-36-9236-battery-compartment.jpg"><img src="hardware/clas-ohlson-36-9236-battery-compartment.jpg" height="200" alt="Channel switch"></a> | <a href="hardware/clas-ohlson-36-9236-package.jpg"><img src="hardware/clas-ohlson-36-9236-package.jpg" height="200" alt="Package"></a> | <a href="hardware/clas-ohlson-36-9236-package-back.jpg"><img src="hardware/clas-ohlson-36-9236-package-back.jpg" height="200" alt="Back of the package"></a> |
 | :---: | :---: | :---: | :---: | :---: |
 | Front | Back | Channel switch | Package | Back of the package |
+
+## Clas Ohlson 36-6720
+
+Sold as **"Indoor/Outdoor Wireless Thermometer"**, "Langaton ulko-/sisälämpömittari" in Finnish: a display and one sensor. The
+labels also call it 36-6720 V.2 and E0139ST2.
+
+It uses the [Bresser protocol](../README.md#bresser-protocol), so its ID is written like `bresser-1-47`. It sends every reading
+in the Nexus protocol as well, which the firmware leaves out.
+
+| Observed with two sensors |                                                                      |
+|---------------------------|----------------------------------------------------------------------|
+| Sends                     | Temperature in steps of 0.1 °F, battery state. No usable humidity    |
+| Interval                  | 114 s                                                                |
+| Channel                   | Both send channel 1                                                  |
+| ID                        | `B5` and `47`. **Stays the same when the batteries are replaced**, also after more than two minutes without them |
+| Low battery               | Not reported with two cells of 1.285 V. The display has a symbol for it, which stayed off. Lower voltages were not tried |
+
+| From the package and labels |                                                   |
+|-----------------------------|---------------------------------------------------|
+| Measures                    | Temperature                                       |
+| Frequency                   | 433.92 MHz                                        |
+| Batteries                   | Sensor 2 x AA, display 2 x AAA, not included      |
+| Batch                       | 26071336754                                       |
+| EAN                         | 7393173293335                                     |
+
+| <a href="hardware/clas-ohlson-36-6720-front.jpg"><img src="hardware/clas-ohlson-36-6720-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/clas-ohlson-36-6720-back.jpg"><img src="hardware/clas-ohlson-36-6720-back.jpg" height="200" alt="Back"></a> | <a href="hardware/clas-ohlson-36-6720-package.jpg"><img src="hardware/clas-ohlson-36-6720-package.jpg" height="200" alt="Package"></a> | <a href="hardware/clas-ohlson-36-6720-package-back.jpg"><img src="hardware/clas-ohlson-36-6720-package-back.jpg" height="200" alt="Back of the package"></a> |
+| :---: | :---: | :---: | :---: |
+| Display and sensor | Back | Package | Back of the package |
