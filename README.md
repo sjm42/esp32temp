@@ -4,8 +4,8 @@ Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
 
 - **DS18B20** 1-Wire sensors on any free pin
 - **Auriol 4-LD5210** temperature and humidity sensors, received with a CC1101 433 MHz radio
-- **Rubicson** compatible temperature sensors, such as Suomen Lämpömittari 7351, MTX 86-01355 and Bright 021295, with
-  the same radio
+- **Rubicson** compatible temperature sensors, such as Suomen Lämpömittari 7351, MTX 86-01355, Bright 021295 and
+  Horisont 193002, with the same radio
 - **Prologue** compatible temperature and humidity sensors, such as Biltema 84-0820 and 84-0871, with the same radio
 - **Globaltronics GT-WT-03** compatible temperature and humidity sensors, such as Biltema 84-0807, with the same radio
 - **Emax** compatible temperature and humidity sensors, such as Horisont 193006, with the same radio although they use FSK
@@ -219,10 +219,10 @@ A reading is accepted if at least 3 packets of a burst are identical, the consta
 
 ## Rubicson protocol
 
-Sent by the Suomen Lämpömittari 7351 and the sensors of the MTX 86-01355 and the Bright 021295. Pulses, gaps and the first 28
-bits are those of the Auriol, but the packet has 36 bits instead of 37, and its last 8 are a check byte instead of the humidity:
-a CRC-8 with polynomial 0x31 and start value 0x6C, over the 28 bits before it and four zero bits. The sensor's ID is written as
-`rubicson-FB`. It can be another one after every start.
+Sent by the Suomen Lämpömittari 7351 and the sensors of the MTX 86-01355, the Bright 021295 and the Horisont 193002, which
+is the same as those two. Pulses, gaps and the first 28 bits are those of the Auriol, but the packet has 36 bits instead of
+37, and its last 8 are a check byte instead of the humidity: a CRC-8 with polynomial 0x31 and start value 0x6C, over the 28
+bits before it and four zero bits. The sensor's ID is written as `rubicson-FB`. It can be another one after every start.
 
 The MTX and the Bright send only 6 copies, the 7351 sends 12. All have one more gap before the one that ends each of them. That
 of the 7351 is too short for a bit, about 0.45 ms. That of the others is 1.5 ms, or 1.8 ms with weak batteries, and looks like

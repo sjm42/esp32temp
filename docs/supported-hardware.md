@@ -10,6 +10,7 @@
 | [Biltema 84-0807](#biltema-84-0807)                         | 433 MHz, temperature and humidity  | Supported        |
 | [MTX Basic 86-01355](#mtx-basic-86-01355)                   | 433 MHz, temperature               | Supported        |
 | [Bright 021295](#bright-021295)                             | 433 MHz, temperature               | Supported        |
+| [Horisont 193002](#horisont-193002)                         | 433 MHz, temperature               | Supported        |
 | [Horisont 193006](#horisont-193006)                         | 433 MHz, temperature and humidity  | Supported        |
 
 Wiring of the DS18B20 and the radio, and the radio protocols, are in the [README](../README.md).
@@ -185,6 +186,37 @@ the pairing and `rubicson-XX` there is true here too.
 | <a href="hardware/bright-021295-front.jpg"><img src="hardware/bright-021295-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/bright-021295-back.jpg"><img src="hardware/bright-021295-back.jpg" height="200" alt="Back: sensor above, display below"></a> | <a href="hardware/bright-021295-package.jpg"><img src="hardware/bright-021295-package.jpg" height="200" alt="Package"></a> | <a href="hardware/bright-021295-package-back.jpg"><img src="hardware/bright-021295-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/bright-021295-package-side.jpg"><img src="hardware/bright-021295-package-side.jpg" height="200" alt="Side of the package"></a> |
 | :---: | :---: | :---: | :---: | :---: |
 | Display and sensor | Back: sensor above, display below | Package | Back of the package | Side of the package |
+
+## Horisont 193002
+
+Sold by Rusta as **"Horisont Basic-3, sisä- ja ulkolämpömittari / Inomhus- och utomhustermometer"** (indoor and outdoor
+thermometer), item number 193002, model EM3349, made by Horisont Enterprises Ltd Oy. A set of a round display with a clock and
+an outdoor sensor without a display.
+
+The sensor looks the same as that of the [MTX Basic 86-01355](#mtx-basic-86-01355) and the [Bright 021295](#bright-021295), and
+sends the same: the [Rubicson protocol](../README.md#rubicson-protocol). List it as `rubicson-XX` to accept it whatever its ID
+is after a battery change.
+
+| Observed with two sensors |                                                         |
+|---------------------------|---------------------------------------------------------|
+| Sends                     | Temperature in steps of 0.1 °C, battery state           |
+| Interval                  | 57 s                                                    |
+| Channel                   | Always 1. The sensor has no switch and no button        |
+| ID                        | `8F` and `CA` at first. **Another one at every start**: `CA` became `A9` and then `ED` when the batteries were replaced |
+| Pairing                   | After a battery change in the sensor, taking the batteries out of the display for a moment makes it find the sensor again |
+| Low battery               | Reported with two cells of 1.15 V, from the first transmission on. The display shows a battery symbol then |
+
+| From the package and labels |                                          |
+|-----------------------------|------------------------------------------|
+| Measures                    | Temperature: -40..+70 °C                 |
+| Range                       | At most 60 m                             |
+| Batteries                   | AAA, 3 V for the display                 |
+| Size                        | Sensor 92 x 40 x 23 mm, display 85 mm across and 20.5 mm thick |
+| EAN                         | 6416273061510                            |
+
+| <a href="hardware/horisont-193002-front.jpg"><img src="hardware/horisont-193002-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/horisont-193002-back.jpg"><img src="hardware/horisont-193002-back.jpg" height="200" alt="Back: display and sensor"></a> | <a href="hardware/horisont-193002-package.jpg"><img src="hardware/horisont-193002-package.jpg" height="200" alt="Package"></a> | <a href="hardware/horisont-193002-package-back.jpg"><img src="hardware/horisont-193002-package-back.jpg" height="200" alt="Back of the package"></a> |
+| :---: | :---: | :---: | :---: |
+| Display and sensor | Back: display and sensor | Package | Back of the package |
 
 ## Horisont 193006
 
