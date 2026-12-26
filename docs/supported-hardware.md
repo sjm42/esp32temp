@@ -9,6 +9,7 @@
 | [Biltema 84-0871](#biltema-84-0871)                         | 433 MHz, temperature and humidity  | Supported        |
 | [Biltema 84-0807](#biltema-84-0807)                         | 433 MHz, temperature and humidity  | Supported        |
 | [MTX Basic 86-01355](#mtx-basic-86-01355)                   | 433 MHz, temperature               | Supported        |
+| [Bright 021295](#bright-021295)                             | 433 MHz, temperature               | Supported        |
 
 Wiring of the DS18B20 and the radio, and the radio protocols, are in the [README](../README.md).
 
@@ -149,3 +150,32 @@ List it as `rubicson-XX` to accept it whatever its ID is after a battery change.
 | <a href="hardware/mtx-86-01355-front.jpg"><img src="hardware/mtx-86-01355-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/mtx-86-01355-back.jpg"><img src="hardware/mtx-86-01355-back.jpg" height="200" alt="Back: display and sensor"></a> | <a href="hardware/mtx-86-01355-label.jpg"><img src="hardware/mtx-86-01355-label.jpg" height="200" alt="Label of the display"></a> | <a href="hardware/mtx-86-01355-package.jpg"><img src="hardware/mtx-86-01355-package.jpg" height="200" alt="Package"></a> | <a href="hardware/mtx-86-01355-package-side.jpg"><img src="hardware/mtx-86-01355-package-side.jpg" height="200" alt="Side of the package"></a> | <a href="hardware/mtx-86-01355-package-back.jpg"><img src="hardware/mtx-86-01355-package-back.jpg" height="200" alt="Back of the package"></a> |
 | :---: | :---: | :---: | :---: | :---: | :---: |
 | Display and sensor | Back: display and sensor | Label of the display | Package | Side of the package | Back of the package |
+
+## Bright 021295
+
+Sold by Jula as **"Lämpömittari / Termometer / Thermometer"** under its brand Bright, item number 021295, model EM3351K. The
+label calls it "Wireless thermometer white". A set of a display and an outdoor sensor without a display.
+
+It looks the same as the [MTX Basic 86-01355](#mtx-basic-86-01355), and its sensor sends the same: the
+[Rubicson protocol](../README.md#rubicson-protocol) with one more gap before the end of each packet. What is said about the ID,
+the pairing and `rubicson-XX` there is true here too.
+
+| Observed with two sensors |                                                         |
+|---------------------------|---------------------------------------------------------|
+| Sends                     | Temperature in steps of 0.1 °C, battery state           |
+| Interval                  | 57 s                                                    |
+| Channel                   | Always 1. The sensor has no switch and no button        |
+| ID                        | Another one at every start: `D6`, then `2E`. The second sensor had `5A`, then `58` |
+| Low battery               | Reported with two cells of 1.15 V, from the first transmission on. The display shows a battery symbol then |
+
+| From the package and labels |                                          |
+|-----------------------------|------------------------------------------|
+| Measures                    | Temperature: -39.9..+59.9 °C             |
+| Range                       | At most 60 m                             |
+| Batteries                   | 2 x AAA for each part, not included      |
+| Batch                       | 2356676-2026                             |
+| EAN                         | 7330571530693                            |
+
+| <a href="hardware/bright-021295-front.jpg"><img src="hardware/bright-021295-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/bright-021295-back.jpg"><img src="hardware/bright-021295-back.jpg" height="200" alt="Back: sensor above, display below"></a> | <a href="hardware/bright-021295-package.jpg"><img src="hardware/bright-021295-package.jpg" height="200" alt="Package"></a> | <a href="hardware/bright-021295-package-back.jpg"><img src="hardware/bright-021295-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/bright-021295-package-side.jpg"><img src="hardware/bright-021295-package-side.jpg" height="200" alt="Side of the package"></a> |
+| :---: | :---: | :---: | :---: | :---: |
+| Display and sensor | Back: sensor above, display below | Package | Back of the package | Side of the package |
