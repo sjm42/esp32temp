@@ -4,8 +4,11 @@ Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
 
 - **DS18B20** 1-Wire sensors on any free pin
 - **Auriol 4-LD5210** temperature and humidity sensors, received with a CC1101 433 MHz radio
+- **Rubicson** compatible temperature sensors, such as Suomen Lämpömittari 7351, with the same radio
 
-Both are optional. Readings are available on a web page, over a REST API, by MQTT (plain or TLS 1.3) with Home Assistant
+The devices, with pictures, are in [Supported hardware](docs/supported-hardware.md).
+
+Wired and wireless sensors are both optional. Readings are available on a web page, over a REST API, by MQTT (plain or TLS 1.3) with Home Assistant
 discovery, and over the ESPHome native API.
 
 Version 3 joins two projects: esp32temp 2 for the wired sensors, and esp32auriol for the radio and everything else.
@@ -192,7 +195,16 @@ Each transmission repeats the packet at least 12 times. Usually 11 copies arrive
 The interval depends on the channel: 57 s on 1, 67 s on 2 and 79 s on 3.
 
 A reading is accepted if at least 3 packets of a burst are identical, the constant is 1111 and the humidity is at most
-100 %. Packets of 36 and 37 bits are parsed; other lengths are printed as rejected.
+100 %.
+
+## Rubicson protocol
+
+Sent by the Suomen Lämpömittari 7351. Pulses, gaps and the first 28 bits are those of the Auriol, but the packet has 36 bits
+instead of 37, and its last 8 are a check byte instead of the humidity: a CRC-8 with polynomial 0x31 and start value 0x6C,
+over the 28 bits before it and four zero bits. The sensor's ID is written as `rubicson-FB`.
+
+The number of bits tells the two protocols apart, and a wrong check byte rejects the packet. Packets of other lengths are
+printed as rejected.
 
 ## Code
 

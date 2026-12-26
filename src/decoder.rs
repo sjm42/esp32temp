@@ -4,10 +4,14 @@
 
 use std::fmt;
 
+use crate::sensor::Model;
+
 /// Fewer bits than this is noise that happened to look like data.
 pub const MIN_BITS: u32 = 12;
-/// The Auriol 4-LD5210 sends one more bit after these. Its meaning is unknown.
-pub const PACKET_BITS: u32 = 36;
+/// The length tells the two apart: only by chance would the check byte of one be a wrong humidity of the other.
+pub const RUBICSON_BITS: u32 = 36;
+/// The meaning of the last bit is unknown.
+pub const AURIOL_BITS: u32 = 37;
 pub const MIN_REPEATS: usize = 3;
 
 const MAX_BITS: u32 = 128;
@@ -227,21 +231,24 @@ pub enum Reject {
     Repeats(usize),
     Constant(u8),
     Humidity(u8),
+    Checksum,
 }
 
 impl fmt::Display for Reject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Length(n) => write!(f, "{n} bits instead of {PACKET_BITS} or {}", PACKET_BITS + 1),
+            Self::Length(n) => write!(f, "{n} bits instead of {RUBICSON_BITS} or {AURIOL_BITS}"),
             Self::Repeats(n) => write!(f, "only {n} matching repeats"),
             Self::Constant(c) => write!(f, "constant is {c:04b} instead of 1111"),
             Self::Humidity(h) => write!(f, "humidity {h} % is over 100 %"),
+            Self::Checksum => write!(f, "wrong checksum"),
         }
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reading {
+    pub model: Model,
     pub id: u8,
     pub battery_ok: bool,
     pub button: bool,
@@ -249,17 +256,18 @@ pub struct Reading {
     pub channel: u8,
     /// Tenths of a degree Celsius.
     pub temp_x10: i16,
-    pub humidity: u8,
+    /// None: the sensor does not measure it.
+    pub humidity: Option<u8>,
     /// Bit 37, if sent.
     pub trailing: Option<bool>,
 }
 
 impl Reading {
-    /// id:8 batt:1 button:1 channel:2 temp:12 const:4 humidity:8, then possibly one more bit
+    /// id:8 batt:1 button:1 channel:2 temp:12 const:4, then humidity:8 and one more bit (Auriol) or crc:8 (Rubicson)
     pub fn parse(bits: Bits) -> Result<Self, Reject> {
-        let (value, trailing) = match bits.len {
-            PACKET_BITS => (bits.value, None),
-            37 => (bits.value >> 1, Some(bits.value & 1 == 1)),
+        let (model, value, trailing) = match bits.len {
+            RUBICSON_BITS => (Model::Rubicson, bits.value, None),
+            AURIOL_BITS => (Model::Auriol, bits.value >> 1, Some(bits.value & 1 == 1)),
             other => return Err(Reject::Length(other)),
         };
         let field = |shift: u32, width: u32| (value >> shift & ((1 << width) - 1)) as u16;
@@ -267,11 +275,15 @@ impl Reading {
         if constant != 0b1111 {
             return Err(Reject::Constant(constant));
         }
-        let humidity = field(0, 8) as u8;
-        if humidity > 100 {
-            return Err(Reject::Humidity(humidity));
-        }
+        let last = field(0, 8) as u8;
+        let humidity = match model {
+            Model::Rubicson if last != rubicson_crc((value >> 8) as u32) => return Err(Reject::Checksum),
+            Model::Rubicson => None,
+            Model::Auriol if last > 100 => return Err(Reject::Humidity(last)),
+            Model::Auriol => Some(last),
+        };
         Ok(Self {
+            model,
             id: field(28, 8) as u8,
             battery_ok: field(27, 1) == 1,
             button: field(26, 1) == 1,
@@ -293,15 +305,31 @@ impl Reading {
     }
 }
 
+/// CRC-8 with polynomial 0x31 and start value 0x6C, over the 28 bits before it and four zero bits.
+fn rubicson_crc(data: u32) -> u8 {
+    (data << 4).to_be_bytes().iter().fold(0x6C, |crc, byte| {
+        (0..8).fold(
+            crc ^ byte,
+            |crc, _| if crc & 0x80 == 0 { crc << 1 } else { crc << 1 ^ 0x31 },
+        )
+    })
+}
+
 impl fmt::Display for Reading {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "id 0x{:02X} ch {} temp {:.1} C humidity {} % battery {} button {}",
-            self.id,
+            "{} ch {} temp {:.1} C",
+            self.sensor(),
             self.channel,
             f32::from(self.temp_x10) / 10.0,
-            self.humidity,
+        )?;
+        if let Some(humidity) = self.humidity {
+            write!(f, " humidity {humidity} %")?;
+        }
+        write!(
+            f,
+            " battery {} button {}",
             if self.battery_ok { "OK" } else { "LOW" },
             u8::from(self.button),
         )?;
@@ -318,8 +346,8 @@ mod tests {
     use super::*;
 
     const VECTOR: Bits = Bits {
-        value: 0x5A8FE3F57,
-        len: 36,
+        value: 0xB51FC7EAE,
+        len: 37,
     };
 
     /// Received from the sensor while its display fell from 24.4 C towards 24 C at 33 %.
@@ -375,11 +403,11 @@ mod tests {
     #[test]
     fn parses_the_vector() {
         let r = Reading::parse(VECTOR).unwrap();
-        assert_eq!((r.id, r.channel, r.temp_x10, r.humidity), (0x5A, 1, -29, 87));
+        assert_eq!((r.id, r.channel, r.temp_x10, r.humidity), (0x5A, 1, -29, Some(87)));
         assert!(r.battery_ok && !r.button);
         assert_eq!(
             r.to_string(),
-            "id 0x5A ch 1 temp -2.9 C humidity 87 % battery OK button 0"
+            "auriol-5A ch 1 temp -2.9 C humidity 87 % battery OK button 0 trailing 0"
         );
     }
 
@@ -389,7 +417,7 @@ mod tests {
         assert_eq!((bits, n), (CAPTURED, 11));
         assert_eq!(
             Reading::accept(bits, n).unwrap().to_string(),
-            "id 0x8B ch 1 temp 24.1 C humidity 33 % battery OK button 0 trailing 0"
+            "auriol-8B ch 1 temp 24.1 C humidity 33 % battery OK button 0 trailing 0"
         );
     }
 
@@ -400,8 +428,8 @@ mod tests {
             let r = Reading::parse(Bits { value, len: 37 }).unwrap();
             (r.id, r.channel, r.temp_x10, r.humidity)
         };
-        assert_eq!(parse(0x11721E3E42), (0x8B, 2, 241, 33));
-        assert_eq!(parse(0x1174207E46), (0x8B, 3, 259, 35));
+        assert_eq!(parse(0x11721E3E42), (0x8B, 2, 241, Some(33)));
+        assert_eq!(parse(0x1174207E46), (0x8B, 3, 259, Some(35)));
     }
 
     /// Two consecutive transmissions from a freezer.
@@ -486,7 +514,7 @@ mod tests {
         let mut spans = transmit(
             Bits {
                 value: VECTOR.value ^ 1 << 9,
-                len: 36,
+                ..VECTOR
             },
             1,
         );
@@ -507,12 +535,51 @@ mod tests {
 
     #[test]
     fn rejects_what_the_rules_forbid() {
-        let with = |value| Bits { value, len: 36 };
+        let with = |value: u128| Bits {
+            value: value << 1,
+            len: 37,
+        };
         assert_eq!(Reading::accept(VECTOR, 2), Err(Reject::Repeats(2)));
         assert!(Reading::accept(VECTOR, 3).is_ok());
         assert_eq!(Reading::parse(with(0x5A8FE3E57)), Err(Reject::Constant(0b1110)));
         assert!(Reading::parse(with(0x5A8FE3F64)).is_ok());
         assert_eq!(Reading::parse(with(0x5A8FE3F65)), Err(Reject::Humidity(101)));
+    }
+
+    /// Received from a Suomen Lämpömittari 7351. Its display showed 24.7, 25.7 and 25.9 C for the first three.
+    #[test]
+    fn accepts_captures_from_a_rubicson() {
+        for (value, temp_x10) in [
+            (0xFB80F7FBA, 247),
+            (0xFB8101FBE, 257),
+            (0xFB8103F67, 259),
+            (0xFB8104FC9, 260),
+        ] {
+            let sent = Bits { value, len: 36 };
+            let (bits, n) = decode(&transmit(sent, 12))[0].best().unwrap();
+            assert_eq!((bits, n), (sent, 12));
+            let r = Reading::accept(bits, n).unwrap();
+            assert_eq!(
+                (r.model, r.id, r.channel, r.temp_x10, r.humidity, r.battery_ok),
+                (Model::Rubicson, 0xFB, 1, temp_x10, None, true)
+            );
+        }
+        let r = Reading::parse(Bits {
+            value: 0xFB8101FBE,
+            len: 36,
+        });
+        assert_eq!(
+            r.unwrap().to_string(),
+            "rubicson-FB ch 1 temp 25.7 C battery OK button 0"
+        );
+    }
+
+    #[test]
+    fn a_damaged_rubicson_is_not_an_auriol() {
+        for bit in (0..8).chain(12..36) {
+            let value = 0xFB8103F67 ^ 1 << bit;
+            assert_eq!(Reading::parse(Bits { value, len: 36 }), Err(Reject::Checksum), "{bit}");
+        }
     }
 
     #[test]

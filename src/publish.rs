@@ -57,11 +57,13 @@ const ENTITIES: [Entity; 5] = [
     ("sensor", "last_heard", "Last heard", "timestamp", "", "", true),
 ];
 
-/// What a kind of sensor has. The wired ones measure only temperature.
+/// What a kind of sensor has. The wired ones send nothing but the temperature.
 fn entities(id: SensorId) -> impl Iterator<Item = &'static Entity> {
-    ENTITIES
-        .iter()
-        .filter(move |e| !id.wired() || matches!(e.1, "temperature" | "last_heard"))
+    ENTITIES.iter().filter(move |e| match e.1 {
+        "temperature" | "last_heard" => true,
+        "humidity" => id.has_humidity(),
+        _ => !id.wired(),
+    })
 }
 
 impl Topics<'_> {
@@ -179,7 +181,7 @@ mod tests {
     use crate::{
         registry::{
             Registry,
-            tests::{WIRED, radio, reception},
+            tests::{WIRED, radio, reception, rubicson},
         },
         settings::Settings,
     };
@@ -257,6 +259,25 @@ mod tests {
         let config: Value = serde_json::from_str(&messages[0].payload).unwrap();
         assert_eq!(config["device"]["model"], "DS18B20");
         assert_eq!(TOPICS.removal(WIRED).len(), 4);
+    }
+
+    #[test]
+    fn a_rubicson_has_no_humidity() {
+        let mut r = Registry::default();
+        r.record(rubicson(10)).unwrap();
+        let messages = TOPICS.messages(&r.published(&Settings::default(), 20)[0], true);
+        assert_eq!(messages.len(), 6);
+        assert!(messages.iter().all(|m| !m.topic.contains("humidity")));
+        assert_eq!(messages[4].topic, "esp32temp/rubicson-FB");
+        let state: Value = serde_json::from_str(&messages[4].payload).unwrap();
+        assert_eq!(
+            state,
+            json!({"temperature": 25.7, "battery_low": false, "channel": 1, "rssi_dbm": -72,
+                   "last_heard": "2026-12-24T23:59:59Z"})
+        );
+        let topics: Vec<_> = messages.into_iter().map(|m| m.topic).collect();
+        let removed = TOPICS.removal("rubicson-FB".parse().unwrap());
+        assert!(removed.iter().map(|m| &m.topic).eq(&topics));
     }
 
     #[test]

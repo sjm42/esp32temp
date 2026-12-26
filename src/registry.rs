@@ -280,6 +280,17 @@ pub(crate) mod tests {
         }
     }
 
+    /// As received from a Suomen Lämpömittari 7351.
+    pub fn rubicson(at_s: u64) -> Reception {
+        Reception {
+            bits: Bits {
+                value: 0xFB8101FBE,
+                len: 36,
+            },
+            ..reception(0, at_s)
+        }
+    }
+
     fn listed(ids: &[u8], accept_any: bool) -> Settings {
         Settings {
             accept_any,

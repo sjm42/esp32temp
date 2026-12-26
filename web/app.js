@@ -159,7 +159,7 @@ async function showSensors() {
 function heardRow(item) {
   const { reading } = item;
   const main = reading
-    ? `${degrees(reading.temperature)}, ${reading.humidity} %, ${reading.id}, channel ${reading.channel}`
+    ? `${degrees(reading.temperature)}, ${reading.humidity == null ? "" : `${reading.humidity} %, `}${reading.id}, channel ${reading.channel}`
       + (reading.battery_low ? ", battery low" : "") + (reading.button ? ", button" : "")
     : `Not accepted: ${item.rejected}`;
   const row = make("article", { className: "panel heard" },

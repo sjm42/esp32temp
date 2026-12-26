@@ -11,15 +11,18 @@ use crate::decoder::Reading;
 pub enum Model {
     /// Auriol 4-LD5210
     Auriol,
+    /// Sold under several names, Suomen Lämpömittari 7351 among them. Measures only temperature.
+    Rubicson,
 }
 
 impl Model {
-    const ALL: [Self; 1] = [Self::Auriol];
+    const ALL: [Self; 2] = [Self::Auriol, Self::Rubicson];
 
     /// Part of the sensor's ID, its MQTT topic and its name in Home Assistant, so it must never change.
     pub fn tag(self) -> &'static str {
         match self {
             Self::Auriol => "auriol",
+            Self::Rubicson => "rubicson",
         }
     }
 
@@ -27,13 +30,14 @@ impl Model {
     pub fn product(self) -> (&'static str, &'static str) {
         match self {
             Self::Auriol => ("Auriol", "4-LD5210"),
+            Self::Rubicson => ("Rubicson", "compatible"),
         }
     }
 
     /// Hex digits in an ID.
     fn digits(self) -> usize {
         match self {
-            Self::Auriol => 2,
+            Self::Auriol | Self::Rubicson => 2,
         }
     }
 }
@@ -54,6 +58,10 @@ impl SensorId {
 
     pub fn wired(self) -> bool {
         matches!(self, Self::Wired(_))
+    }
+
+    pub fn has_humidity(self) -> bool {
+        matches!(self, Self::Radio(Model::Auriol, _))
     }
 
     /// Manufacturer and model.
@@ -129,7 +137,7 @@ impl From<Reading> for Measurement {
         Self {
             // 12 bits, so it fits.
             temp_x100: r.temp_x10.saturating_mul(10),
-            humidity: Some(r.humidity),
+            humidity: r.humidity,
             battery_low: Some(!r.battery_ok),
             channel: Some(r.channel),
         }
@@ -138,7 +146,7 @@ impl From<Reading> for Measurement {
 
 impl Reading {
     pub fn sensor(&self) -> SensorId {
-        SensorId::Radio(Model::Auriol, self.id.into())
+        SensorId::Radio(self.model, self.id.into())
     }
 }
 
@@ -152,6 +160,7 @@ mod tests {
         let radio = SensorId::Radio(Model::Auriol, 0x0B);
         assert_eq!(radio.to_string(), "auriol-0B");
         assert_eq!(" Auriol-0b ".parse(), Ok(radio));
+        assert_eq!("rubicson-fb".parse(), Ok(SensorId::Radio(Model::Rubicson, 0xFB)));
         // The driver has the family code 0x28 in the lowest byte.
         let wired = SensorId::from_rom(0xA200_0000_01B8_1C28);
         assert_eq!(wired.to_string(), "281CB801000000A2");
