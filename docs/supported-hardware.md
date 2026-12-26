@@ -30,7 +30,7 @@ the sensor is another one, in another case.
 | Sends                    | Temperature in steps of 0.1 °C, battery state, channel   |
 | Interval                 | 57 s                                                     |
 | Channel                  | Always 1. The sensor has no switch                       |
-| ID                       | **Can change at every start**: `FB` twice, then `79`, `F1` and `71`. Only three bits differ, so there may be no more than 8, and two sensors can have the same |
+| ID                       | **Can change at every start**: `FB` twice, then `79`, `F1`, `71` and `E5` |
 | Low battery              | Not reported with two cells of 1.15 V, and the display shows no symbol |
 
 | From the package and labels |                                          |
