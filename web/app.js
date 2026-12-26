@@ -168,9 +168,16 @@ function heardRow(item) {
       `${lasting(item.age_s)} ago · ${item.rssi_dbm} dBm · ${item.repeats} of ${item.copies} copies match · `,
       make("code", { textContent: `${item.bits} bits 0x${item.hex}`, title: item.binary })));
   if (reading && !item.listed && status?.admin) {
-    const add = make("button", { type: "button", textContent: "Add this sensor" });
-    add.addEventListener("click", handle(() => addHeard(reading.id)));
-    row.append(add);
+    const buttons = make("div", { className: "add" });
+    const add = (id, textContent) => {
+      const button = make("button", { type: "button", textContent });
+      button.addEventListener("click", handle(() => addHeard(id)));
+      buttons.append(button);
+    };
+    // Its own ID may change with the batteries.
+    if (reading.any_id) add(reading.any_id, `Add whichever is on channel ${reading.channel}`);
+    add(reading.id, reading.any_id ? "Add this ID only" : "Add this sensor");
+    row.append(buttons);
   }
   return row;
 }

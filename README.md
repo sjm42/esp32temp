@@ -5,6 +5,7 @@ Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
 - **DS18B20** 1-Wire sensors on any free pin
 - **Auriol 4-LD5210** temperature and humidity sensors, received with a CC1101 433 MHz radio
 - **Rubicson** compatible temperature sensors, such as Suomen Lämpömittari 7351, with the same radio
+- **Prologue** compatible temperature and humidity sensors, such as Biltema 84-0820, with the same radio
 
 The devices, with pictures, are in [Supported hardware](docs/supported-hardware.md).
 
@@ -83,6 +84,11 @@ curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/js
 
 The ID of a wired sensor is the 16 hex digits of its ROM code, starting with 28. That of a wireless one is its model and
 the ID it sends.
+
+Prologue sensors often choose another ID when their batteries are replaced, and two of them can have the same. Their IDs
+therefore include the channel, as in `prologue-1-96`. **`prologue-1-XX` stands for whichever Prologue sensor is on channel 1**:
+it keeps its name, topics and history when the ID changes. Give each of your sensors its own channel. A neighbour's sensor on
+the same channel would be mixed up with yours.
 
 A wireless sensor not heard for 10 minutes is offline, and a wired one after two missed readings.
 
@@ -205,6 +211,26 @@ over the 28 bits before it and four zero bits. The sensor's ID is written as `ru
 
 The number of bits tells the two protocols apart, and a wrong check byte rejects the packet. Packets of other lengths are
 printed as rejected.
+
+## Prologue protocol
+
+Sent by the Biltema 84-0820. The gaps are about twice as long as those of the Auriol: 1.9 ms is 0, 3.85 ms is 1, and 8.65 ms
+ends the packet. The receiver tries both kinds on everything it hears. Each transmission has 7 copies of a packet. There is no
+check byte, so a packet is accepted if at least 3 copies are identical, the type is right and the humidity is possible.
+
+| Bits | Field             | Observed with a Biltema 84-0820                          |
+|------|-------------------|----------------------------------------------------------|
+| 4    | Type              | 9. Other sensors are known to send 5                     |
+| 8    | ID                | Often another one after a start: 11 different ones in some 15 starts |
+| 1    | Battery low       | 0 with 3.15 V and 3.19 V, 1 with 2.30 V. Always 0 in the first packet after a start |
+| 1    | Transmit button   | 1 when TX was pressed                                    |
+| 2    | Channel - 1       | Matches all three switch positions                       |
+| 12   | Temperature x 10  | Two's complement                                         |
+| 8    | Humidity in %     | 34 to 99. Known to be 0xCC from sensors that do not measure it |
+| 1    | Unknown           | 1. Not sent by all sensors                               |
+
+What is "known" is from the description in [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/prologue.c).
+It has the battery bit the other way round: 1 for a good battery.
 
 ## Code
 

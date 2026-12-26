@@ -146,7 +146,10 @@ impl Registry {
     pub fn published(&self, settings: &Settings, now_s: u64) -> Vec<Published> {
         let all = || self.wired.iter().chain(&self.radio);
         let entry = |id: SensorId, name: Option<&str>| {
-            let sensor = all().find(|s| s.id == id).copied();
+            // One listed by itself is not also the one on its channel.
+            let sensor = all()
+                .find(|s| s.id == id || id.covers(s.id) && !settings.sensors.iter().any(|other| other.id == s.id))
+                .copied();
             let age_s = sensor.map(|s| now_s.saturating_sub(s.at_s));
             let limit = if id.wired() {
                 settings.wired.offline_after_s()
@@ -162,7 +165,7 @@ impl Registry {
             }
         };
         let mut out: Vec<_> = settings.sensors.iter().map(|s| entry(s.id, Some(&s.name))).collect();
-        let listed = |id| settings.sensors.iter().any(|s| s.id == id);
+        let listed = |id| settings.sensors.iter().any(|s| s.id.covers(id));
         let mut others: Vec<_> = all().map(|s| s.id).collect();
         others.retain(|id| (id.wired() || settings.accept_any) && !listed(*id));
         others.sort_unstable();
@@ -188,7 +191,7 @@ impl Registry {
                     "rssi_dbm": h.dbm,
                     "reading": h.result.ok().map(reading_json),
                     "rejected": h.result.err().map(|e| e.to_string()),
-                    "listed": h.result.is_ok_and(|r| settings.sensors.iter().any(|s| s.id == r.sensor())),
+                    "listed": h.result.is_ok_and(|r| settings.sensors.iter().any(|s| s.id.covers(r.sensor()))),
                 })
             })
             .collect();
@@ -198,9 +201,9 @@ impl Registry {
 
 fn default_name(id: SensorId) -> String {
     match id {
-        SensorId::Radio(model, _) => {
+        SensorId::Radio(model, _) | SensorId::AnyOn(model, _) => {
             let id = id.to_string();
-            let digits = id.rsplit('-').next().unwrap_or_default();
+            let digits = id.split_once('-').unwrap_or_default().1;
             format!("{} {digits}", model.product().0)
         }
         SensorId::Wired(_) => format!("DS18B20 {id}"),
@@ -211,6 +214,9 @@ fn reading_json(r: Reading) -> Value {
     let mut value = measurement_json(&r.into());
     value["id"] = r.sensor().to_string().into();
     value["button"] = r.button.into();
+    if let Some(any) = r.sensor().any_on_channel() {
+        value["any_id"] = any.to_string().into();
+    }
     value
 }
 
@@ -257,7 +263,7 @@ impl Published {
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests {
     use super::*;
-    use crate::{sensor::Model, settings::NamedSensor};
+    use crate::{decoder::Gaps, sensor::Model, settings::NamedSensor};
 
     pub const WIRED: SensorId = SensorId::Wired(0x281C_B801_0000_00A2);
 
@@ -273,6 +279,7 @@ pub(crate) mod tests {
             bits: Bits {
                 value: u128::from(id) << 29 | 0x11F19E42,
                 len: 37,
+                ..Bits::default()
             },
             repeats: 10,
             copies: 11,
@@ -286,6 +293,19 @@ pub(crate) mod tests {
             bits: Bits {
                 value: 0xFB8101FBE,
                 len: 36,
+                ..Bits::default()
+            },
+            ..reception(0, at_s)
+        }
+    }
+
+    /// As received from a Biltema 84-0820, on channel 1 and with another ID.
+    fn prologue(id: u8, at_s: u64) -> Reception {
+        Reception {
+            bits: Bits {
+                value: 0x1200021845 | u128::from(id) << 25,
+                len: 37,
+                gaps: Gaps::Long,
             },
             ..reception(0, at_s)
         }
@@ -368,6 +388,52 @@ pub(crate) mod tests {
             r.record(reception(id, 1)).unwrap();
         }
         assert_eq!(r.published(&listed(&[], false), 2)[0].id, WIRED);
+    }
+
+    /// Its ID changes when the batteries are replaced.
+    #[test]
+    fn a_sensor_listed_by_channel_keeps_its_place() {
+        let named = |id: &str, name: &str| NamedSensor {
+            id: id.parse().unwrap(),
+            name: name.into(),
+        };
+        let mut s = listed(&[], false);
+        s.sensors = vec![named("prologue-1-XX", "Balcony"), named("prologue-2-XX", "Sauna")];
+        let mut r = Registry::default();
+        let show = |r: &Registry, s: &Settings, now| -> Vec<_> {
+            let list = r.published(s, now);
+            list.iter()
+                .map(|p| (p.name.clone(), p.id.to_string(), p.online, p.age_s))
+                .collect()
+        };
+        for (sent, at) in [(0x96, 10), (0x69, 1000)] {
+            r.record(prologue(sent, at)).unwrap();
+            for accept_any in [false, true] {
+                s.accept_any = accept_any;
+                assert_eq!(
+                    show(&r, &s, at + 5),
+                    [
+                        ("Balcony".into(), "prologue-1-XX".into(), true, Some(5)),
+                        ("Sauna".into(), "prologue-2-XX".into(), false, None)
+                    ]
+                );
+            }
+        }
+        let heard = &r.heard_json(&s, 0, 1005)["heard"][0];
+        assert_eq!(heard["listed"], true);
+        assert_eq!(heard["reading"]["id"], "prologue-1-69");
+        assert_eq!(heard["reading"]["any_id"], "prologue-1-XX");
+        // Listed by itself, the later one leaves the channel to the other.
+        s.sensors.push(named("prologue-1-69", "Garage"));
+        let ages: Vec<_> = show(&r, &s, 1005).into_iter().map(|p| (p.0, p.3)).collect();
+        assert_eq!(
+            ages,
+            [
+                ("Balcony".into(), Some(995)),
+                ("Sauna".into(), None),
+                ("Garage".into(), Some(5))
+            ]
+        );
     }
 
     #[test]

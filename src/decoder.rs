@@ -6,18 +6,16 @@ use std::fmt;
 
 use crate::sensor::Model;
 
-/// Fewer bits than this is noise that happened to look like data.
-pub const MIN_BITS: u32 = 12;
-/// The length tells the two apart: only by chance would the check byte of one be a wrong humidity of the other.
+/// The length tells these two apart: only by chance would the check byte of one be a wrong humidity of the other.
 pub const RUBICSON_BITS: u32 = 36;
 /// The meaning of the last bit is unknown.
 pub const AURIOL_BITS: u32 = 37;
+/// Without the bit that may follow. The long gaps tell it from the others.
+pub const PROLOGUE_BITS: u32 = 36;
 pub const MIN_REPEATS: usize = 3;
 
 const MAX_BITS: u32 = 128;
 const PULSE_US: std::ops::RangeInclusive<u32> = 250..=900;
-const ZERO_US: std::ops::RangeInclusive<u32> = 600..=1450;
-const ONE_US: std::ops::RangeInclusive<u32> = 1500..=2800;
 /// Longer than any 36-bit packet, so a repeat still being received cannot end the burst.
 const BURST_END_US: u32 = 200_000;
 
@@ -87,17 +85,50 @@ impl Deglitch {
     }
 }
 
+/// The gaps that a sensor sends its bits with. Those of one kind are twice as long as those of the other, so a gap of 2 ms
+/// can be a 1 or a 0. Both are tried on everything received.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Gaps {
+    /// 1 ms is 0, 2 ms is 1 and 4 ms ends the packet.
+    #[default]
+    Short,
+    /// 2 ms is 0, 4 ms is 1 and 9 ms ends the packet.
+    Long,
+}
+
+impl Gaps {
+    /// None: the gap ends the packet, whether it should or not.
+    fn bit(self, us: u32) -> Option<bool> {
+        match (self, us) {
+            (Self::Short, 600..=1450) | (Self::Long, 1500..=2700) => Some(false),
+            (Self::Short, 1500..=2800) | (Self::Long, 3200..=4700) => Some(true),
+            _ => None,
+        }
+    }
+}
+
 /// Bits in the order received, the last one in bit 0.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Bits {
     pub value: u128,
     pub len: u32,
+    pub gaps: Gaps,
 }
 
 impl Bits {
     fn push(&mut self, bit: bool) {
         self.value = self.value << 1 | u128::from(bit);
         self.len += 1;
+    }
+
+    /// Whether this is worth keeping, and not noise or a piece of a packet with the other kind of gaps.
+    fn plausible(&self) -> bool {
+        match self.gaps {
+            // Zeros with long gaps look like ones, and a temperature of 0 has many.
+            Gaps::Short => self.len >= 12 && self.value.count_ones() < self.len,
+            // Ones with short gaps look like zeros. There are never this many in a row.
+            Gaps::Long => self.len >= 24,
+        }
     }
 
     pub fn hex(&self) -> String {
@@ -133,18 +164,32 @@ impl Burst {
     }
 }
 
-#[derive(Default)]
 pub struct BurstDecoder {
     pulse_ok: bool,
-    bits: Bits,
+    /// The packet being received, as read with either kind of gaps.
+    packets: [Bits; 2],
     burst: Burst,
     since_packet_us: u32,
+}
+
+impl Default for BurstDecoder {
+    fn default() -> Self {
+        Self {
+            pulse_ok: false,
+            packets: [Gaps::Short, Gaps::Long].map(|gaps| Bits {
+                gaps,
+                ..Bits::default()
+            }),
+            burst: Burst::default(),
+            since_packet_us: 0,
+        }
+    }
 }
 
 impl BurstDecoder {
     /// True while a packet is plausibly being received.
     pub fn receiving(&self) -> bool {
-        self.bits.len >= 4
+        self.packets.iter().any(|p| p.len >= 4)
     }
 
     /// Returns a burst once nothing has followed its last packet for a while.
@@ -153,20 +198,20 @@ impl BurstDecoder {
         if span.high {
             self.pulse_ok = PULSE_US.contains(&span.us);
             if !self.pulse_ok {
-                self.end_packet();
+                self.end_packets();
             }
-        } else if !std::mem::take(&mut self.pulse_ok) {
-            self.end_packet();
-        } else if ZERO_US.contains(&span.us) {
-            self.bits.push(false);
-        } else if ONE_US.contains(&span.us) {
-            self.bits.push(true);
         } else {
-            // A sync gap, the silence after the last repeat, or an error. All end the packet.
-            self.end_packet();
-        }
-        if self.bits.len == MAX_BITS {
-            self.end_packet();
+            let pulse_ok = std::mem::take(&mut self.pulse_ok);
+            for i in 0..self.packets.len() {
+                match self.packets[i].gaps.bit(span.us).filter(|_| pulse_ok) {
+                    Some(bit) => self.packets[i].push(bit),
+                    // A sync gap, the silence after the last repeat, or an error.
+                    None => self.end_packet(i),
+                }
+                if self.packets[i].len == MAX_BITS {
+                    self.end_packet(i);
+                }
+            }
         }
         if self.since_packet_us > BURST_END_US {
             self.take()
@@ -177,13 +222,23 @@ impl BurstDecoder {
 
     /// Call when the receiver output has been quiet for a while.
     pub fn flush(&mut self) -> Option<Burst> {
-        self.end_packet();
+        self.end_packets();
         self.take()
     }
 
-    fn end_packet(&mut self) {
-        let bits = std::mem::take(&mut self.bits);
-        if bits.len >= MIN_BITS {
+    fn end_packets(&mut self) {
+        for i in 0..self.packets.len() {
+            self.end_packet(i);
+        }
+    }
+
+    fn end_packet(&mut self, i: usize) {
+        let bits = self.packets[i];
+        self.packets[i] = Bits {
+            gaps: bits.gaps,
+            ..Bits::default()
+        };
+        if bits.plausible() {
             self.burst.packets.push(bits);
             self.since_packet_us = 0;
         }
@@ -232,6 +287,7 @@ pub enum Reject {
     Constant(u8),
     Humidity(u8),
     Checksum,
+    Type(u8),
 }
 
 impl fmt::Display for Reject {
@@ -242,6 +298,7 @@ impl fmt::Display for Reject {
             Self::Constant(c) => write!(f, "constant is {c:04b} instead of 1111"),
             Self::Humidity(h) => write!(f, "humidity {h} % is over 100 %"),
             Self::Checksum => write!(f, "wrong checksum"),
+            Self::Type(t) => write!(f, "type is {t} instead of 5 or 9"),
         }
     }
 }
@@ -265,6 +322,9 @@ pub struct Reading {
 impl Reading {
     /// id:8 batt:1 button:1 channel:2 temp:12 const:4, then humidity:8 and one more bit (Auriol) or crc:8 (Rubicson)
     pub fn parse(bits: Bits) -> Result<Self, Reject> {
+        if bits.gaps == Gaps::Long {
+            return Self::parse_prologue(bits);
+        }
         let (model, value, trailing) = match bits.len {
             RUBICSON_BITS => (Model::Rubicson, bits.value, None),
             AURIOL_BITS => (Model::Auriol, bits.value >> 1, Some(bits.value & 1 == 1)),
@@ -276,11 +336,15 @@ impl Reading {
             return Err(Reject::Constant(constant));
         }
         let last = field(0, 8) as u8;
-        let humidity = match model {
-            Model::Rubicson if last != rubicson_crc((value >> 8) as u32) => return Err(Reject::Checksum),
-            Model::Rubicson => None,
-            Model::Auriol if last > 100 => return Err(Reject::Humidity(last)),
-            Model::Auriol => Some(last),
+        let humidity = if model == Model::Rubicson {
+            if last != rubicson_crc((value >> 8) as u32) {
+                return Err(Reject::Checksum);
+            }
+            None
+        } else if last > 100 {
+            return Err(Reject::Humidity(last));
+        } else {
+            Some(last)
         };
         Ok(Self {
             model,
@@ -290,6 +354,37 @@ impl Reading {
             channel: field(24, 2) as u8 + 1,
             // Move the sign bit to bit 15, then shift back arithmetically.
             temp_x10: (field(12, 12) << 4) as i16 >> 4,
+            humidity,
+            trailing,
+        })
+    }
+
+    /// type:4 id:8 low:1 button:1 channel:2 temp:12 humidity:8, then possibly one more bit
+    fn parse_prologue(bits: Bits) -> Result<Self, Reject> {
+        const NO_HUMIDITY: u8 = 0xCC;
+        let (value, trailing) = match bits.len {
+            PROLOGUE_BITS => (bits.value, None),
+            37 => (bits.value >> 1, Some(bits.value & 1 == 1)),
+            other => return Err(Reject::Length(other)),
+        };
+        let field = |shift: u32, width: u32| (value >> shift & ((1 << width) - 1)) as u16;
+        let kind = field(32, 4) as u8;
+        if !matches!(kind, 5 | 9) {
+            return Err(Reject::Type(kind));
+        }
+        let humidity = match field(0, 8) as u8 {
+            NO_HUMIDITY => None,
+            h if h > 100 => return Err(Reject::Humidity(h)),
+            h => Some(h),
+        };
+        Ok(Self {
+            model: Model::Prologue,
+            id: field(24, 8) as u8,
+            // As measured on a Biltema 84-0820. The description in rtl_433 has it the other way round.
+            battery_ok: field(23, 1) == 0,
+            button: field(22, 1) == 1,
+            channel: field(20, 2) as u8 + 1,
+            temp_x10: (field(8, 12) << 4) as i16 >> 4,
             humidity,
             trailing,
         })
@@ -348,27 +443,52 @@ mod tests {
     const VECTOR: Bits = Bits {
         value: 0xB51FC7EAE,
         len: 37,
+        gaps: Gaps::Short,
     };
 
     /// Received from the sensor while its display fell from 24.4 C towards 24 C at 33 %.
     const CAPTURED: Bits = Bits {
         value: 0x11701E3E42,
         len: 37,
+        gaps: Gaps::Short,
     };
+
+    /// Received from a Biltema 84-0820.
+    const PROLOGUE: Bits = Bits {
+        value: 0x132C021845,
+        len: 37,
+        gaps: Gaps::Long,
+    };
+
+    fn short(value: u128, len: u32) -> Bits {
+        Bits {
+            value,
+            len,
+            gaps: Gaps::Short,
+        }
+    }
+
+    fn long(value: u128) -> Bits {
+        Bits { value, ..PROLOGUE }
+    }
 
     fn span(high: bool, us: u32) -> Span {
         Span { high, us }
     }
 
     fn transmit(bits: Bits, repeats: usize) -> Vec<Span> {
+        let [zero, one, end] = match bits.gaps {
+            Gaps::Short => [1000, 2000, 4000],
+            Gaps::Long => [1910, 3840, 8650],
+        };
         let mut out = Vec::new();
         for _ in 0..repeats {
             for i in (0..bits.len).rev() {
                 out.push(span(true, 500));
-                out.push(span(false, if bits.value >> i & 1 == 1 { 2000 } else { 1000 }));
+                out.push(span(false, if bits.value >> i & 1 == 1 { one } else { zero }));
             }
             out.push(span(true, 500));
-            out.push(span(false, 4000));
+            out.push(span(false, end));
         }
         out
     }
@@ -425,7 +545,7 @@ mod tests {
     #[test]
     fn parses_captures_from_the_other_channels() {
         let parse = |value| {
-            let r = Reading::parse(Bits { value, len: 37 }).unwrap();
+            let r = Reading::parse(short(value, 37)).unwrap();
             (r.id, r.channel, r.temp_x10, r.humidity)
         };
         assert_eq!(parse(0x11721E3E42), (0x8B, 2, 241, Some(33)));
@@ -435,7 +555,7 @@ mod tests {
     /// Two consecutive transmissions from a freezer.
     #[test]
     fn parses_captures_around_zero() {
-        let temp = |value| Reading::parse(Bits { value, len: 37 }).unwrap().temp_x10;
+        let temp = |value| Reading::parse(short(value, 37)).unwrap().temp_x10;
         assert_eq!(temp(0x1170003E46), 1);
         assert_eq!(temp(0x1171FEBE46), -11);
     }
@@ -524,10 +644,7 @@ mod tests {
 
     #[test]
     fn keeps_packets_of_other_lengths() {
-        let odd = Bits {
-            value: 0xABC_DEF0_1234,
-            len: 44,
-        };
+        let odd = short(0xABC_DEF0_1234, 44);
         let (bits, n) = decode(&transmit(odd, 6))[0].best().unwrap();
         assert_eq!((bits, n), (odd, 6));
         assert_eq!(Reading::accept(bits, n), Err(Reject::Length(44)));
@@ -535,10 +652,7 @@ mod tests {
 
     #[test]
     fn rejects_what_the_rules_forbid() {
-        let with = |value: u128| Bits {
-            value: value << 1,
-            len: 37,
-        };
+        let with = |value: u128| short(value << 1, 37);
         assert_eq!(Reading::accept(VECTOR, 2), Err(Reject::Repeats(2)));
         assert!(Reading::accept(VECTOR, 3).is_ok());
         assert_eq!(Reading::parse(with(0x5A8FE3E57)), Err(Reject::Constant(0b1110)));
@@ -555,7 +669,7 @@ mod tests {
             (0xFB8103F67, 259),
             (0xFB8104FC9, 260),
         ] {
-            let sent = Bits { value, len: 36 };
+            let sent = short(value, 36);
             let (bits, n) = decode(&transmit(sent, 12))[0].best().unwrap();
             assert_eq!((bits, n), (sent, 12));
             let r = Reading::accept(bits, n).unwrap();
@@ -564,10 +678,7 @@ mod tests {
                 (Model::Rubicson, 0xFB, 1, temp_x10, None, true)
             );
         }
-        let r = Reading::parse(Bits {
-            value: 0xFB8101FBE,
-            len: 36,
-        });
+        let r = Reading::parse(short(0xFB8101FBE, 36));
         assert_eq!(
             r.unwrap().to_string(),
             "rubicson-FB ch 1 temp 25.7 C battery OK button 0"
@@ -578,7 +689,52 @@ mod tests {
     fn a_damaged_rubicson_is_not_an_auriol() {
         for bit in (0..8).chain(12..36) {
             let value = 0xFB8103F67 ^ 1 << bit;
-            assert_eq!(Reading::parse(Bits { value, len: 36 }), Err(Reject::Checksum), "{bit}");
+            assert_eq!(Reading::parse(short(value, 36)), Err(Reject::Checksum), "{bit}");
+        }
+    }
+
+    #[test]
+    fn accepts_a_captured_prologue() {
+        for (value, temp_x10) in [(PROLOGUE.value, 268), (0x132C021C45, 270)] {
+            let (bits, n) = decode(&transmit(long(value), 7))[0].best().unwrap();
+            assert_eq!((bits, n), (long(value), 7));
+            let r = Reading::accept(bits, n).unwrap();
+            assert_eq!(
+                (r.model, r.id, r.channel, r.temp_x10, r.humidity, r.battery_ok),
+                (Model::Prologue, 0x96, 1, temp_x10, Some(34), true)
+            );
+        }
+    }
+
+    #[test]
+    fn parses_what_other_prologues_send() {
+        // -11.6 C on channel 3 with the button pressed, the battery low and no humidity sensor.
+        let r = Reading::parse(Bits {
+            value: 0x596E_F8CCC,
+            len: 36,
+            gaps: Gaps::Long,
+        })
+        .unwrap();
+        assert_eq!((r.id, r.channel, r.temp_x10, r.humidity), (0x96, 3, -116, None));
+        assert!(!r.battery_ok && r.button);
+        assert_eq!(Reading::parse(long(PROLOGUE.value ^ 1 << 36)), Err(Reject::Type(1)));
+        assert_eq!(
+            Reading::parse(long(PROLOGUE.value | 0xFF << 1)),
+            Err(Reject::Humidity(255))
+        );
+    }
+
+    /// Runs of equal bits are where one kind of gaps can be taken for the other.
+    #[test]
+    fn each_kind_of_gaps_is_read_as_itself_only() {
+        for temp in 0..=0xFFF_u128 {
+            let auriol = short(0x8B << 29 | 1 << 28 | temp << 13 | 0xF << 9 | 33 << 1, 37);
+            let prologue = long(0x9_0000_0000 << 1 | temp << 9 | 1);
+            for sent in [auriol, prologue] {
+                let bursts = decode(&transmit(sent, 5));
+                assert_eq!(bursts.len(), 1);
+                assert_eq!(bursts[0].packets, [sent; 5]);
+            }
         }
     }
 
