@@ -146,7 +146,7 @@ impl Registry {
     pub fn published(&self, settings: &Settings, now_s: u64) -> Vec<Published> {
         let all = || self.wired.iter().chain(&self.radio);
         let entry = |id: SensorId, name: Option<&str>| {
-            // One listed by itself is not also the one on its channel.
+            // One listed by itself is not also the one that `XX` stands for.
             let sensor = all()
                 .find(|s| s.id == id || id.covers(s.id) && !settings.sensors.iter().any(|other| other.id == s.id))
                 .copied();
@@ -201,7 +201,7 @@ impl Registry {
 
 fn default_name(id: SensorId) -> String {
     match id {
-        SensorId::Radio(model, _) | SensorId::AnyOn(model, _) => {
+        SensorId::Radio(model, _) | SensorId::Any(model, _) => {
             let id = id.to_string();
             let digits = id.split_once('-').unwrap_or_default().1;
             format!("{} {digits}", model.product().0)
@@ -214,7 +214,7 @@ fn reading_json(r: Reading) -> Value {
     let mut value = measurement_json(&r.into());
     value["id"] = r.sensor().to_string().into();
     value["button"] = r.button.into();
-    if let Some(any) = r.sensor().any_on_channel() {
+    if let Some(any) = r.sensor().any() {
         value["any_id"] = any.to_string().into();
     }
     value
@@ -434,6 +434,44 @@ pub(crate) mod tests {
                 ("Garage".into(), Some(5))
             ]
         );
+    }
+
+    /// Received from two MTX 86-01355 sensors, one of them before and after its batteries were taken out.
+    #[test]
+    fn whichever_rubicson_is_not_listed() {
+        let named = |id: &str| NamedSensor {
+            id: id.parse().unwrap(),
+            name: id.into(),
+        };
+        let mut s = listed(&[], false);
+        s.sensors = vec![named("rubicson-0A"), named("rubicson-XX")];
+        let mut r = Registry::default();
+        for (value, at_s) in [
+            (0x9B80EBFF0, 10),
+            (0x0A8106FD2, 22),
+            (0x1480FEF96, 500),
+            (0x0A8105FFF, 530),
+        ] {
+            r.record(Reception {
+                at_s,
+                utc: None,
+                bits: Bits {
+                    value,
+                    len: 36,
+                    coding: Coding::ShortGaps,
+                },
+                repeats: 4,
+                copies: 5,
+                dbm: -60,
+            })
+            .unwrap();
+        }
+        let temps: Vec<_> = r
+            .published(&s, 540)
+            .iter()
+            .map(|p| p.sensor.unwrap().measured.temp_x100)
+            .collect();
+        assert_eq!(temps, [2610, 2540]);
     }
 
     #[test]

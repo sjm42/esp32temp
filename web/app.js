@@ -175,7 +175,11 @@ function heardRow(item) {
       buttons.append(button);
     };
     // Its own ID may change with the batteries.
-    if (reading.any_id) add(reading.any_id, `Add whichever is on channel ${reading.channel}`);
+    if (reading.any_id) {
+      // prologue-1-XX is for one channel, rubicson-XX for all.
+      const byChannel = reading.any_id.split("-").length > 2;
+      add(reading.any_id, byChannel ? `Add whichever is on channel ${reading.channel}` : "Add whichever of this type is on");
+    }
     add(reading.id, reading.any_id ? "Add this ID only" : "Add this sensor");
     row.append(buttons);
   }

@@ -106,7 +106,8 @@ impl Deglitch {
 /// How a sensor sends its bits.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Coding {
-    /// Pulses of 500 us. A gap of 1 ms is 0, 2 ms is 1 and 4 ms ends the packet.
+    /// Pulses of 500 us. A gap of 1 ms is 0, 2 ms is 1 and 4 ms ends the packet. Some sensors send a gap of 1.5 ms before
+    /// that one, which also ends it, but with weak batteries it is 1.8 ms: see `Bits::without_separator`.
     #[default]
     ShortGaps,
     /// The same with 2 ms for 0, 4 ms for 1 and 9 ms for the end. As a gap of 2 ms can be a 1 or a 0, both kinds are tried
@@ -132,8 +133,8 @@ impl Coding {
         let bit = match (self, gap_us) {
             (Self::Pulses, _) => return Self::pulse_symbol(pulse_us, gap_us),
             _ if !(250..=900).contains(&pulse_us) => None,
-            (Self::ShortGaps, 600..=1450) | (Self::LongGaps, 1500..=2700) => Some(false),
-            (Self::ShortGaps, 1500..=2800) | (Self::LongGaps, 3200..=4700) => Some(true),
+            (Self::ShortGaps, 600..=1350) | (Self::LongGaps, 1500..=2700) => Some(false),
+            (Self::ShortGaps, 1750..=2800) | (Self::LongGaps, 3200..=4700) => Some(true),
             _ => None,
         };
         bit.map_or(Symbol::End, Symbol::Bit)
@@ -174,6 +175,25 @@ impl Bits {
             Coding::ShortGaps => self.len >= 12 && self.value.count_ones() < self.len,
             // Ones with short gaps look like zeros. There are never this many in a row.
             Coding::LongGaps | Coding::Pulses => self.len >= 24,
+        }
+    }
+
+    /// Drops the bit that the gap before the end of a Rubicson packet can look like. The check byte tells: an Auriol packet has
+    /// as many bits, but its last one is 0.
+    fn without_separator(self) -> Self {
+        let value = self.value >> 1;
+        let separator = self.coding == Coding::ShortGaps
+            && self.len == RUBICSON_BITS + 1
+            && self.value & 1 == 1
+            && value as u8 == rubicson_crc((value >> 8) as u32);
+        if separator {
+            Self {
+                value,
+                len: RUBICSON_BITS,
+                ..self
+            }
+        } else {
+            self
         }
     }
 
@@ -308,7 +328,7 @@ impl BurstDecoder {
         let bits = self.packets[i].bits;
         self.packets[i] = Packet::new(bits.coding);
         if bits.plausible() {
-            self.burst.packets.push(bits);
+            self.burst.packets.push(bits.without_separator());
             self.since_packet_us = 0;
         }
     }
@@ -831,6 +851,31 @@ mod tests {
             r.unwrap().to_string(),
             "rubicson-FB ch 1 temp 25.7 C battery OK button 0"
         );
+    }
+
+    /// The sensor of an MTX 86-01355 sends one more gap between only 6 copies: 1.52 ms with new batteries, 1.83 ms with weak
+    /// ones. The check byte of the last one would be a possible humidity.
+    #[test]
+    fn accepts_captures_from_a_rubicson_with_a_separator() {
+        for (value, text) in [
+            (0x0A8100F88, "rubicson-0A ch 1 temp 25.6 C battery OK button 0"),
+            (0x0A8103FA5, "rubicson-0A ch 1 temp 25.9 C battery OK button 0"),
+            (0xE10143F18, "rubicson-E1 ch 1 temp 32.3 C battery LOW button 0"),
+        ] {
+            let sent = short(value, 36);
+            for separators in [[1520, 1520], [1640, 1700], [1830, 1830]] {
+                let mut spans = Vec::new();
+                for i in 0..6 {
+                    spans.extend(&transmit(sent, 1)[..72]);
+                    let separator = span(false, separators[i % 2]);
+                    spans.extend([span(true, 510), separator, span(true, 545), span(false, 3890)]);
+                }
+                let bursts = decode(&spans);
+                assert_eq!(bursts.len(), 1);
+                assert_eq!(bursts[0].packets, [sent; 6]);
+                assert_eq!(Reading::accept(sent, 6).unwrap().to_string(), text);
+            }
+        }
     }
 
     #[test]

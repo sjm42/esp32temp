@@ -8,13 +8,14 @@
 | [Biltema 84-0820](#biltema-84-0820)                         | 433 MHz, temperature and humidity  | Supported        |
 | [Biltema 84-0871](#biltema-84-0871)                         | 433 MHz, temperature and humidity  | Supported        |
 | [Biltema 84-0807](#biltema-84-0807)                         | 433 MHz, temperature and humidity  | Supported        |
+| [MTX Basic 86-01355](#mtx-basic-86-01355)                   | 433 MHz, temperature               | Supported        |
 
 Wiring of the DS18B20 and the radio, and the radio protocols, are in the [README](../README.md).
 
 ## Suomen Lämpömittari 7350
 
-Sold in Finland as **"Langaton lämpömittari / Trådlös termometer"** (wireless thermometer) by Suomen Lämpömittari Oy. The
-name Rubicson is not on the package.
+Sold in Finland as **"Langaton lämpömittari / Trådlös termometer"** (wireless thermometer) by Suomen Lämpömittari Oy, and
+bought from Verkkokauppa.com. The name Rubicson is not on the package.
 
 A set of a display (Art. No. 7350) and an outdoor sensor without a display (Art. No. 7351). The sensor
 uses the [Rubicson protocol](../README.md#rubicson-protocol), so its ID is written like `rubicson-FB`.
@@ -118,3 +119,33 @@ List it as `gtwt03-1-XX` to accept whichever one is on channel 1.
 | <a href="hardware/biltema-84-0807-front.jpg"><img src="hardware/biltema-84-0807-front.jpg" height="200" alt="Front"></a> | <a href="hardware/biltema-84-0807-back.jpg"><img src="hardware/biltema-84-0807-back.jpg" height="200" alt="Back"></a> | <a href="hardware/biltema-84-0807-battery-compartment.jpg"><img src="hardware/biltema-84-0807-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> | <a href="hardware/biltema-84-0807-package.jpg"><img src="hardware/biltema-84-0807-package.jpg" height="200" alt="Package"></a> | <a href="hardware/biltema-84-0807-package-back.jpg"><img src="hardware/biltema-84-0807-package-back.jpg" height="200" alt="Back of the package"></a> |
 | :---: | :---: | :---: | :---: | :---: |
 | Front | Back | Buttons and channel switch | Package | Back of the package |
+
+## MTX Basic 86-01355
+
+Sold by Motonet as **"Langaton lämpömittari / Trådlös termometer"** (wireless thermometer for indoor and outdoor use) under its
+brand MTX Basic. A set of a display and an outdoor sensor without a display.
+
+The sensor uses the [Rubicson protocol](../README.md#rubicson-protocol), so its ID is written like `rubicson-0A`.
+List it as `rubicson-XX` to accept it whatever its ID is after a battery change.
+
+| Observed with two sensors |                                                         |
+|---------------------------|---------------------------------------------------------|
+| Sends                     | Temperature in steps of 0.1 °C, battery state           |
+| Interval                  | 57 s                                                    |
+| Channel                   | Always 1. The sensor has no switch and no button        |
+| ID                        | `0A` and `9B` at first. **Another one at every start**: `9B` became `14` and then `CC` when the batteries were put back. The display that belongs to it keeps showing the last value then |
+| Pairing                   | A long press of the button on the front of the display makes it take the first sensor it hears, which can be the wrong one. Press it first, then put the batteries in its sensor |
+| Low battery               | Reported with two cells of 1.15 V, from the first transmission on. The display shows a battery symbol then |
+
+| From the package and labels |                                          |
+|-----------------------------|------------------------------------------|
+| Measures                    | Temperature: -39.9..+59.9 °C             |
+| Frequency                   | 433.92 MHz                               |
+| Range                       | 60 m                                     |
+| Batteries                   | 2 x AAA for each part, not included      |
+| Size                        | Sensor 92 x 40 x 23 mm, display 88 x 59 x 23 mm |
+| EAN                         | 6438025719739                            |
+
+| <a href="hardware/mtx-86-01355-front.jpg"><img src="hardware/mtx-86-01355-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/mtx-86-01355-back.jpg"><img src="hardware/mtx-86-01355-back.jpg" height="200" alt="Back: display and sensor"></a> | <a href="hardware/mtx-86-01355-label.jpg"><img src="hardware/mtx-86-01355-label.jpg" height="200" alt="Label of the display"></a> | <a href="hardware/mtx-86-01355-package.jpg"><img src="hardware/mtx-86-01355-package.jpg" height="200" alt="Package"></a> | <a href="hardware/mtx-86-01355-package-side.jpg"><img src="hardware/mtx-86-01355-package-side.jpg" height="200" alt="Side of the package"></a> | <a href="hardware/mtx-86-01355-package-back.jpg"><img src="hardware/mtx-86-01355-package-back.jpg" height="200" alt="Back of the package"></a> |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| Display and sensor | Back: display and sensor | Label of the display | Package | Side of the package | Back of the package |
