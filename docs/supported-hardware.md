@@ -20,13 +20,18 @@ bought from Verkkokauppa.com. The name Rubicson is not on the package.
 
 A set of a display (Art. No. 7350) and an outdoor sensor without a display (Art. No. 7351). The sensor
 uses the [Rubicson protocol](../README.md#rubicson-protocol), so its ID is written like `rubicson-FB`.
+List it as `rubicson-XX` to accept it whatever its ID is after a battery change.
+
+The display looks the same as those of the [MTX Basic 86-01355](#mtx-basic-86-01355) and the [Bright 021295](#bright-021295), but
+the sensor is another one, in another case.
 
 | Observed with one sensor |                                                          |
 |--------------------------|----------------------------------------------------------|
 | Sends                    | Temperature in steps of 0.1 °C, battery state, channel   |
 | Interval                 | 57 s                                                     |
 | Channel                  | Always 1. The sensor has no switch                       |
-| Low battery              | Not seen yet                                             |
+| ID                       | **Can change at every start**: `FB` twice, then `79`, `F1` and `71`. Only three bits differ, so there may be no more than 8, and two sensors can have the same |
+| Low battery              | Not reported with two cells of 1.15 V, and the display shows no symbol |
 
 | From the package and labels |                                          |
 |-----------------------------|------------------------------------------|
