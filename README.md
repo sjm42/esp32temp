@@ -5,7 +5,7 @@ Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
 - **DS18B20** 1-Wire sensors on any free pin
 - **Auriol 4-LD5210** temperature and humidity sensors, received with a CC1101 433 MHz radio
 - **Rubicson** compatible temperature sensors, such as Suomen Lämpömittari 7351, with the same radio
-- **Prologue** compatible temperature and humidity sensors, such as Biltema 84-0820, with the same radio
+- **Prologue** compatible temperature and humidity sensors, such as Biltema 84-0820 and 84-0871, with the same radio
 
 The devices, with pictures, are in [Supported hardware](docs/supported-hardware.md).
 
@@ -189,7 +189,7 @@ Each transmission repeats the packet at least 12 times. Usually 11 copies arrive
 
 | Bits | Field             | Observed                                                              |
 |------|-------------------|-----------------------------------------------------------------------|
-| 8    | ID                | 0x8B, unchanged after almost two minutes without batteries            |
+| 8    | ID                | 0x8B, unchanged after an hour and a half without batteries            |
 | 1    | Battery OK        | Always 1. A low battery has not been seen                             |
 | 1    | Transmit button?  | Always 0. No button found on the sensor                               |
 | 2    | Channel - 1       | Matches all three switch positions                                    |
@@ -214,7 +214,7 @@ printed as rejected.
 
 ## Prologue protocol
 
-Sent by the Biltema 84-0820. The gaps are about twice as long as those of the Auriol: 1.9 ms is 0, 3.85 ms is 1, and 8.65 ms
+Sent by the Biltema 84-0820 and 84-0871. The gaps are about twice as long as those of the Auriol: 1.9 ms is 0, 3.85 ms is 1, and 8.65 ms
 ends the packet. The receiver tries both kinds on everything it hears. Each transmission has 7 copies of a packet. There is no
 check byte, so a packet is accepted if at least 3 copies are identical, the type is right and the humidity is possible.
 

@@ -6,6 +6,7 @@
 | Auriol 4-LD5210                                             | 433 MHz, temperature and humidity  | Supported        |
 | [Suomen Lämpömittari 7350](#suomen-lämpömittari-7350)       | 433 MHz, temperature               | Supported        |
 | [Biltema 84-0820](#biltema-84-0820)                         | 433 MHz, temperature and humidity  | Supported        |
+| [Biltema 84-0871](#biltema-84-0871)                         | 433 MHz, temperature and humidity  | Supported        |
 
 Wiring of the DS18B20 and the radio, and the radio protocols, are in the [README](../README.md).
 
@@ -66,3 +67,22 @@ List it as `prologue-1-XX` to accept whichever one is on channel 1.
 | <a href="hardware/biltema-84-0820-package.jpg"><img src="hardware/biltema-84-0820-package.jpg" height="200" alt="Package"></a> | <a href="hardware/biltema-84-0820-package-back.jpg"><img src="hardware/biltema-84-0820-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/biltema-84-0820-back.jpg"><img src="hardware/biltema-84-0820-back.jpg" height="200" alt="Back"></a> | <a href="hardware/biltema-84-0820-battery-compartment.jpg"><img src="hardware/biltema-84-0820-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> |
 | :---: | :---: | :---: | :---: |
 | Package | Back of the package | Back | Buttons and channel switch |
+
+## Biltema 84-0871
+
+Sold as **"Vara-anturi sääasemiin / Extra sensor för väderstation"** (extra sensor for weather stations). It is an additional
+sensor for the weather station **Biltema 84-0865**, and has no display of its own.
+
+It looks like the [84-0820](#biltema-84-0820) with a Biltema logo on the front, has the same data on its package, and uses the
+same [Prologue protocol](../README.md#prologue-protocol): list it as `prologue-1-XX`. The sensor in the pictures is of batch
+24/46, the other one that was tested of 24/31. **Nothing it sends tells the two models apart**; give each sensor its own channel and a name.
+
+| Observed with two sensors |                                                                      |
+|--------------------------|-----------------------------------------------------------------------|
+| Interval                 | 50 s on channel 1, 53 s on channel 2, 56 s on channel 3. TX sends at once |
+| ID                       | `9D` and `9E` when new. The first one had `95` after two minutes without batteries |
+| Low battery              | Reported by the first one with two cells of 1.15 V, but not in the first transmission after a start |
+
+| <a href="hardware/biltema-84-0871-front.jpg"><img src="hardware/biltema-84-0871-front.jpg" height="200" alt="Front"></a> | <a href="hardware/biltema-84-0871-back.jpg"><img src="hardware/biltema-84-0871-back.jpg" height="200" alt="Back"></a> | <a href="hardware/biltema-84-0871-battery-compartment.jpg"><img src="hardware/biltema-84-0871-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> | <a href="hardware/biltema-84-0871-package.jpg"><img src="hardware/biltema-84-0871-package.jpg" height="200" alt="Package"></a> | <a href="hardware/biltema-84-0871-package-back.jpg"><img src="hardware/biltema-84-0871-package-back.jpg" height="200" alt="Back of the package"></a> |
+| :---: | :---: | :---: | :---: | :---: |
+| Front | Back | Buttons and channel switch | Package | Back of the package |
