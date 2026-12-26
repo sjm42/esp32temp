@@ -6,6 +6,11 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
 use crate::decoder::Reading;
 
+/// Written in place of the digits, however many there are.
+const ANY: &str = "XX";
+/// Where the channel is in the number of a sensor, if it is part of the ID.
+const CHANNEL_SHIFT: u32 = 16;
+
 /// The radio protocols this firmware decodes. IDs are unique only within one of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Model {
@@ -17,10 +22,12 @@ pub enum Model {
     Prologue,
     /// Globaltronics GT-WT-03, sold under several names, Biltema 84-0807 among them
     GtWt03,
+    /// Sold under several names, Altronics X7064A and Horisont 193006 among them
+    Emax,
 }
 
 impl Model {
-    const ALL: [Self; 4] = [Self::Auriol, Self::Rubicson, Self::Prologue, Self::GtWt03];
+    const ALL: [Self; 5] = [Self::Auriol, Self::Rubicson, Self::Prologue, Self::GtWt03, Self::Emax];
 
     /// Part of the sensor's ID, its MQTT topic and its name in Home Assistant, so it must never change.
     pub fn tag(self) -> &'static str {
@@ -29,6 +36,7 @@ impl Model {
             Self::Rubicson => "rubicson",
             Self::Prologue => "prologue",
             Self::GtWt03 => "gtwt03",
+            Self::Emax => "emax",
         }
     }
 
@@ -39,24 +47,27 @@ impl Model {
             Self::Rubicson => ("Rubicson", "compatible"),
             Self::Prologue => ("Prologue", "compatible"),
             Self::GtWt03 => ("Globaltronics", "GT-WT-03 compatible"),
+            Self::Emax => ("Emax", "compatible"),
         }
     }
 
     /// Whether the channel is part of the ID. A Prologue often chooses another ID when it starts, from only a few, so that
-    /// two of them can have the same. A GT-WT-03 keeps its own, but there are only 256.
+    /// two of them can have the same. A GT-WT-03 keeps its own, but there are only 256. An Emax chooses another one with
+    /// new batteries, and then only the channel tells two of them apart.
     fn by_channel(self) -> bool {
-        matches!(self, Self::Prologue | Self::GtWt03)
+        matches!(self, Self::Prologue | Self::GtWt03 | Self::Emax)
     }
 
-    /// Whether it chooses another ID at every start. An Auriol keeps its own.
+    /// Whether it chooses another ID when it starts. An Auriol keeps its own.
     fn changes_id(self) -> bool {
-        matches!(self, Self::Prologue | Self::Rubicson)
+        matches!(self, Self::Prologue | Self::Rubicson | Self::Emax)
     }
 
     /// Hex digits in an ID.
     fn digits(self) -> usize {
         match self {
             Self::Auriol | Self::Rubicson | Self::Prologue | Self::GtWt03 => 2,
+            Self::Emax => 3,
         }
     }
 }
@@ -65,7 +76,7 @@ impl Model {
 /// digits of the ROM code, family code first, for a wired one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SensorId {
-    /// The channel, if it is part of the ID, is above the lowest 8 bits.
+    /// The channel, if it is part of the ID, is above the lowest 16 bits.
     Radio(Model, u32),
     /// Whichever sensor of a model is on a channel, written as `prologue-1-XX`, or on any channel if that is not part of the
     /// ID, written as `rubicson-XX`. Only in the settings: nothing sends it. Home Assistant allows no `*` or `?` in its
@@ -92,7 +103,7 @@ impl SensorId {
     /// The ID for whichever sensor is in the place of this one, if there is such an ID.
     pub fn any(self) -> Option<Self> {
         match self {
-            Self::Radio(model, id) if model.by_channel() => Some(Self::Any(model, Some((id >> 8) as u8))),
+            Self::Radio(model, id) if model.by_channel() => Some(Self::Any(model, Some((id >> CHANNEL_SHIFT) as u8))),
             Self::Radio(model, _) if model.changes_id() => Some(Self::Any(model, None)),
             _ => None,
         }
@@ -119,14 +130,14 @@ impl fmt::Display for SensorId {
         match self {
             Self::Radio(model, id) if model.by_channel() => {
                 let width = model.digits();
-                write!(f, "{}-{}-{:0width$X}", model.tag(), id >> 8, id & 0xFF)
+                write!(f, "{}-{}-{:0width$X}", model.tag(), id >> CHANNEL_SHIFT, id & 0xFFFF)
             }
             Self::Any(model, channel) => {
                 write!(f, "{}-", model.tag())?;
                 if let Some(channel) = channel {
                     write!(f, "{channel}-")?;
                 }
-                f.write_str(&"X".repeat(model.digits()))
+                f.write_str(ANY)
             }
             Self::Radio(model, id) => write!(f, "{}-{id:0width$X}", model.tag(), width = model.digits()),
             Self::Wired(rom) => write!(f, "{rom:016X}"),
@@ -147,7 +158,7 @@ impl FromStr for SensorId {
             valid.then(|| u64::from_str_radix(digits, 16).ok()).flatten()
         };
         let radio = |model: Model, rest: &str| {
-            let any = |digits: &str| digits.eq_ignore_ascii_case(&"X".repeat(model.digits()));
+            let any = |digits: &str| digits.eq_ignore_ascii_case(ANY);
             if !model.by_channel() {
                 if model.changes_id() && any(rest) {
                     return Some(Self::Any(model, None));
@@ -161,7 +172,7 @@ impl FromStr for SensorId {
             }
             Some(Self::Radio(
                 model,
-                u32::from(channel) << 8 | hex(digits, model.digits())? as u32,
+                u32::from(channel) << CHANNEL_SHIFT | hex(digits, model.digits())? as u32,
             ))
         };
         let id = match text.split_once('-') {
@@ -218,7 +229,7 @@ impl From<Reading> for Measurement {
 impl Reading {
     pub fn sensor(&self) -> SensorId {
         let channel = if self.model.by_channel() { self.channel } else { 0 };
-        SensorId::Radio(self.model, u32::from(channel) << 8 | u32::from(self.id))
+        SensorId::Radio(self.model, u32::from(channel) << CHANNEL_SHIFT | u32::from(self.id))
     }
 }
 
@@ -233,7 +244,7 @@ mod tests {
         assert_eq!(radio.to_string(), "auriol-0B");
         assert_eq!(" Auriol-0b ".parse(), Ok(radio));
         assert_eq!("rubicson-fb".parse(), Ok(SensorId::Radio(Model::Rubicson, 0xFB)));
-        let prologue = SensorId::Radio(Model::Prologue, 0x20B);
+        let prologue = SensorId::Radio(Model::Prologue, 0x2_000B);
         assert_eq!(prologue.to_string(), "prologue-2-0B");
         assert_eq!("prologue-2-0b".parse(), Ok(prologue));
         let any = SensorId::Any(Model::Prologue, Some(2));
@@ -243,9 +254,14 @@ mod tests {
         assert_eq!(any.to_string(), "rubicson-XX");
         assert_eq!("rubicson-xx".parse(), Ok(any));
         assert!(!any.has_humidity());
-        let gtwt03 = SensorId::Radio(Model::GtWt03, 0x359);
+        let gtwt03 = SensorId::Radio(Model::GtWt03, 0x3_0059);
         assert_eq!(gtwt03.to_string(), "gtwt03-3-59");
         assert_eq!("gtwt03-3-59".parse(), Ok(gtwt03));
+        let emax = SensorId::Radio(Model::Emax, 0x1_047B);
+        assert_eq!(emax.to_string(), "emax-1-47B");
+        assert_eq!("emax-1-47b".parse(), Ok(emax));
+        assert_eq!(emax.any().map(|a| a.to_string()).as_deref(), Some("emax-1-XX"));
+        assert_eq!("emax-1-xx".parse(), Ok(SensorId::Any(Model::Emax, Some(1))));
         // The driver has the family code 0x28 in the lowest byte.
         let wired = SensorId::from_rom(0xA200_0000_01B8_1C28);
         assert_eq!(wired.to_string(), "281CB801000000A2");
@@ -288,6 +304,9 @@ mod tests {
             "prologue-5-XX",
             "prologue-1-X8",
             "prologue-1-*",
+            "emax-47B",
+            "emax-1-7B",
+            "emax-1-XXX",
         ] {
             assert!(bad.parse::<SensorId>().is_err(), "{bad}");
         }

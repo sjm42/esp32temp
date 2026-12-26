@@ -409,6 +409,7 @@ enum Mode {
     Decode,
     Raw,
     Unfiltered,
+    Fsk,
     Scan,
 }
 
@@ -422,13 +423,14 @@ async fn receiver(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -
     admin(&app, &headers)?;
     let body = json_body(&headers, body).await?;
     let wanted: Receiver = serde_json::from_slice(&body).map_err(|_| {
-        let message = "Send {\"mode\": \"...\"} with decode, raw, unfiltered or scan";
+        let message = "Send {\"mode\": \"...\"} with decode, raw, unfiltered, fsk or scan";
         Error(StatusCode::UNPROCESSABLE_ENTITY, message.into())
     })?;
     let key = match wanted.mode {
         Mode::Decode => b'd',
         Mode::Raw => b'r',
         Mode::Unfiltered => b'u',
+        Mode::Fsk => b'f',
         Mode::Scan => b's',
     };
     if !app.radio_found.load(Relaxed) || app.keys.send(key).is_err() {

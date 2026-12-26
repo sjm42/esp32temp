@@ -4,7 +4,10 @@
 
 use std::fmt;
 
-use crate::sensor::Model;
+use crate::{
+    fsk::{EMAX_BITS, emax_check},
+    sensor::Model,
+};
 
 /// The length tells these two apart: only by chance would the check byte of one be a wrong humidity of the other.
 pub const RUBICSON_BITS: u32 = 36;
@@ -115,6 +118,8 @@ pub enum Coding {
     LongGaps,
     /// A pulse of 250 us and a gap of 600 us is 0, 530 us and 320 us is 1. Pulses and gaps of 850 us start a packet.
     Pulses,
+    /// In the frequency. `FskDecoder` receives it, not `BurstDecoder`.
+    Fsk,
 }
 
 /// What a pulse and the gap after it mean.
@@ -174,7 +179,7 @@ impl Bits {
             // Zeros with long gaps look like ones, and a temperature of 0 has many.
             Coding::ShortGaps => self.len >= 12 && self.value.count_ones() < self.len,
             // Ones with short gaps look like zeros. There are never this many in a row.
-            Coding::LongGaps | Coding::Pulses => self.len >= 24,
+            Coding::LongGaps | Coding::Pulses | Coding::Fsk => self.len >= 24,
         }
     }
 
@@ -397,7 +402,7 @@ impl fmt::Display for Reject {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Reading {
     pub model: Model,
-    pub id: u8,
+    pub id: u16,
     pub battery_ok: bool,
     pub button: bool,
     /// As marked on the switch: 1 is sent as 0.
@@ -416,6 +421,7 @@ impl Reading {
             Coding::ShortGaps => Self::parse_auriol(bits),
             Coding::LongGaps => Self::parse_prologue(bits),
             Coding::Pulses => Self::parse_gtwt03(bits),
+            Coding::Fsk => Self::parse_emax(bits),
         }
     }
 
@@ -444,7 +450,7 @@ impl Reading {
         };
         Ok(Self {
             model,
-            id: field(28, 8) as u8,
+            id: field(28, 8),
             battery_ok: field(27, 1) == 1,
             button: field(26, 1) == 1,
             channel: field(24, 2) as u8 + 1,
@@ -475,7 +481,7 @@ impl Reading {
         };
         Ok(Self {
             model: Model::Prologue,
-            id: field(24, 8) as u8,
+            id: field(24, 8),
             // As measured on a Biltema 84-0820. The description in rtl_433 has it the other way round.
             battery_ok: field(23, 1) == 0,
             button: field(22, 1) == 1,
@@ -509,7 +515,7 @@ impl Reading {
         }
         Ok(Self {
             model: Model::GtWt03,
-            id: field(33, 8) as u8,
+            id: field(33, 8),
             battery_ok: field(24, 1) == 0,
             button: field(23, 1) == 1,
             channel: field(21, 2) as u8 + 1,
@@ -519,10 +525,42 @@ impl Reading {
         })
     }
 
+    /// const:12 channel:4 id:12 low:1 button:1 type:2 const:4 temp:8 const:8 temp:4 humidity:8 check:8, where const is 1010
+    /// repeated
+    fn parse_emax(bits: Bits) -> Result<Self, Reject> {
+        if bits.len != EMAX_BITS {
+            return Err(Reject::Length(bits.len));
+        }
+        let field = |shift: u32, width: u32| (bits.value >> shift & ((1 << width) - 1)) as u16;
+        if field(0, 8) as u8 != emax_check((bits.value >> 8) as u64) {
+            return Err(Reject::Checksum);
+        }
+        let humidity = field(8, 8) as u8;
+        if humidity > 100 {
+            return Err(Reject::Humidity(humidity));
+        }
+        // 0 is -50 degrees.
+        let temp_x10 = (field(28, 8) << 4 | field(16, 4)) as i16 - 500;
+        if temp_x10 > 700 {
+            return Err(Reject::Temperature(temp_x10));
+        }
+        Ok(Self {
+            model: Model::Emax,
+            id: field(44, 12),
+            battery_ok: field(43, 1) == 0,
+            button: field(42, 1) == 1,
+            channel: field(56, 4) as u8,
+            temp_x10,
+            humidity: Some(humidity),
+            trailing: None,
+        })
+    }
+
     /// Parses a packet seen `repeats` times in one burst.
     pub fn accept(bits: Bits, repeats: usize) -> Result<Self, Reject> {
         let reading = Self::parse(bits)?;
-        if repeats < MIN_REPEATS {
+        // An FSK packet has enough constant bits to be sure of one copy, and the first of three is always missed.
+        if repeats < MIN_REPEATS && bits.coding != Coding::Fsk {
             return Err(Reject::Repeats(repeats));
         }
         Ok(reading)
@@ -624,7 +662,7 @@ mod tests {
         let [zero, one, end] = match bits.coding {
             Coding::ShortGaps => [1000, 2000, 4000],
             Coding::LongGaps => [1910, 3840, 8650],
-            Coding::Pulses => return transmit_pulses(bits, repeats),
+            Coding::Pulses | Coding::Fsk => return transmit_pulses(bits, repeats),
         };
         let mut out = Vec::new();
         for _ in 0..repeats {

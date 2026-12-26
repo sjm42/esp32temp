@@ -1,5 +1,5 @@
 #!/bin/sh
-# Show the log of a board over the network: TOKEN=<admin token> ./monitor <address> [decode|raw|unfiltered|scan]
+# Show the log of a board over the network: TOKEN=<admin token> ./monitor <address> [decode|raw|unfiltered|fsk|scan]
 # With a mode, switches the receiver to it first. After a lost connection the latest lines come again.
 set -e
 : "${1:?Give the address of the board}" "${TOKEN:?Set it to the admin token}"

@@ -10,6 +10,7 @@
 | [Biltema 84-0807](#biltema-84-0807)                         | 433 MHz, temperature and humidity  | Supported        |
 | [MTX Basic 86-01355](#mtx-basic-86-01355)                   | 433 MHz, temperature               | Supported        |
 | [Bright 021295](#bright-021295)                             | 433 MHz, temperature               | Supported        |
+| [Horisont 193006](#horisont-193006)                         | 433 MHz, temperature and humidity  | Supported        |
 
 Wiring of the DS18B20 and the radio, and the radio protocols, are in the [README](../README.md).
 
@@ -184,3 +185,35 @@ the pairing and `rubicson-XX` there is true here too.
 | <a href="hardware/bright-021295-front.jpg"><img src="hardware/bright-021295-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/bright-021295-back.jpg"><img src="hardware/bright-021295-back.jpg" height="200" alt="Back: sensor above, display below"></a> | <a href="hardware/bright-021295-package.jpg"><img src="hardware/bright-021295-package.jpg" height="200" alt="Package"></a> | <a href="hardware/bright-021295-package-back.jpg"><img src="hardware/bright-021295-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/bright-021295-package-side.jpg"><img src="hardware/bright-021295-package-side.jpg" height="200" alt="Side of the package"></a> |
 | :---: | :---: | :---: | :---: | :---: |
 | Display and sensor | Back: sensor above, display below | Package | Back of the package | Side of the package |
+
+## Horisont 193006
+
+Sold by Rusta as **"Lisäanturi / Extra sensor för Horisont Pro-5 sääasemaan / väderstationen"** (extra sensor for the weather
+station Horisont Pro-5), made by Horisont Enterprises Ltd Oy.
+
+It uses the [Emax protocol](../README.md#emax-protocol), so its ID is written like `emax-1-47B`.
+**List it as `emax-1-XX`**, whichever one is on channel 1, as its ID changes with the batteries.
+
+This is the only one here that shifts the frequency (FSK) instead of switching the carrier on and off. The same radio receives
+both kinds.
+
+| Observed with two sensors |                                                                      |
+|---------------------------|----------------------------------------------------------------------|
+| Sends                     | Temperature in steps of 0.1 °C, humidity, battery state, channel, TX button |
+| Interval                  | 69 s on channel 1, 77 s on channel 3. TX sends at once               |
+| Channel                   | All three work. The ID stays the same                                |
+| ID                        | `47B` and `A05` when new. **`A05` became `37C` when the batteries were replaced** |
+| Low battery               | Reported with two cells of 1.285 V, from the first transmission on, and shown on the display. NiMH cells have about this voltage for most of their life |
+
+| From the package and labels |                                                   |
+|-----------------------------|---------------------------------------------------|
+| Measures                    | Temperature and humidity                          |
+| Frequency                   | 433.92 MHz                                        |
+| Range                       | At most 100 m                                     |
+| Batteries                   | 2 x AA, not included                              |
+| Controls                    | Channel switch 1-3, TX and °C/°F buttons, in the battery compartment |
+| Weather station             | Takes up to three of these                        |
+
+| <a href="hardware/horisont-193006-display.jpg"><img src="hardware/horisont-193006-display.jpg" height="200" alt="Display"></a> | <a href="hardware/horisont-193006-front.jpg"><img src="hardware/horisont-193006-front.jpg" height="200" alt="Front"></a> | <a href="hardware/horisont-193006-back.jpg"><img src="hardware/horisont-193006-back.jpg" height="200" alt="Back"></a> | <a href="hardware/horisont-193006-battery-compartment.jpg"><img src="hardware/horisont-193006-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> | <a href="hardware/horisont-193006-package.jpg"><img src="hardware/horisont-193006-package.jpg" height="200" alt="Package"></a> | <a href="hardware/horisont-193006-package-back.jpg"><img src="hardware/horisont-193006-package-back.jpg" height="200" alt="Back of the package"></a> |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| Display | Front | Back | Buttons and channel switch | Package | Back of the package |

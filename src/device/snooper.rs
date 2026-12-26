@@ -9,6 +9,7 @@ use std::{
 use esp_idf_hal::delay::Ets;
 use esp32temp::{
     decoder::{Burst, BurstDecoder, Deglitch, RawBurst, Span},
+    fsk::{EMAX_BITS, FskDecoder},
     registry::Reception,
 };
 use log::{info, warn};
@@ -16,16 +17,27 @@ use log::{info, warn};
 use super::{
     app::{App, uptime_s, utc},
     edges::Edges,
-    radio::{CENTER_HZ, Radio},
+    radio::Radio,
 };
 
-const HELP: &str = "keys: s scan, r raw bursts, u unfiltered raw, d decode, ? status, or settings as one line of JSON";
+const HELP: &str =
+    "keys: s scan, r raw bursts, u unfiltered raw, f FSK raw, d decode, ? status, or settings as one line of JSON";
 
 const SCAN_FIRST_HZ: u32 = 433_050_000;
 const SCAN_LAST_HZ: u32 = 434_790_000;
 const SCAN_STEPS: usize = 36;
 const SCAN_DWELL: Duration = Duration::from_millis(3);
 const SCAN_REPORT: Duration = Duration::from_secs(10);
+
+/// A steady signal stronger than this may be an FSK sensor.
+const CARRIER_DBM: i16 = -80;
+/// Rounds of the main loop, of 2 ms or more, that it must last. An OOK pulse is over in 1 ms.
+const CARRIER_ROUNDS: u32 = 3;
+/// All three copies take 110 ms.
+const FSK_LONGEST: Duration = Duration::from_millis(150);
+/// What is recorded in FSK mode, up to so many spans.
+const FSK_CARRIER_DBM: i16 = -66;
+const FSK_SPANS: usize = 1500;
 
 const STATUS_EVERY: Duration = Duration::from_secs(30);
 /// No edges for this long: nothing more belongs to the current burst.
@@ -38,6 +50,7 @@ enum Mode {
     Scan,
     Raw,
     Unfiltered,
+    Fsk,
     Decode,
 }
 
@@ -73,11 +86,16 @@ pub struct Snooper<'a> {
     /// Strongest signal since the last status line.
     status_peak_dbm: i16,
     last_edge: Instant,
+    /// Whether the receiver output is high, and for how many rounds it has been without a break, with a strong signal.
+    high: bool,
+    carrier: u32,
     /// Start of the current second and the unfiltered spans printed in it.
     window: Instant,
     printed: usize,
     /// The line being put together in that mode.
     unfiltered: String,
+    /// The FSK transmission being received.
+    fsk: Vec<Span>,
     last_burst: Option<Instant>,
     /// Keys typed on the USB console.
     keys: Receiver<u8>,
@@ -94,9 +112,12 @@ impl<'a> Snooper<'a> {
             raw: RawBurst::default(),
             status_peak_dbm: i16::MIN,
             last_edge: Instant::now(),
+            high: false,
+            carrier: 0,
             window: Instant::now(),
             printed: 0,
             unfiltered: String::new(),
+            fsk: Vec::new(),
             last_burst: None,
             keys,
         }
@@ -113,7 +134,11 @@ impl<'a> Snooper<'a> {
                 self.scan()?;
                 continue;
             }
-            self.receive()?;
+            if self.mode == Mode::Fsk {
+                self.record_fsk()?;
+            } else {
+                self.receive()?;
+            }
             if last_status.elapsed() >= STATUS_EVERY {
                 let (edges, lost) = Edges::counts();
                 let rate = edges.wrapping_sub(last_edges) as f32 / last_status.elapsed().as_secs_f32();
@@ -137,6 +162,7 @@ impl<'a> Snooper<'a> {
                 b's' => self.enter(Mode::Scan)?,
                 b'r' => self.enter(Mode::Raw)?,
                 b'u' => self.enter(Mode::Unfiltered)?,
+                b'f' => self.enter(Mode::Fsk)?,
                 b'd' => self.enter(Mode::Decode)?,
                 b'?' => info!("mode {:?}. {HELP}", self.mode),
                 _ => info!("{HELP}"),
@@ -147,10 +173,16 @@ impl<'a> Snooper<'a> {
 
     fn enter(&mut self, mode: Mode) -> anyhow::Result<()> {
         info!("Mode: {mode:?}");
+        self.enter_quietly(mode)
+    }
+
+    fn enter_quietly(&mut self, mode: Mode) -> anyhow::Result<()> {
         self.mode = mode;
+        (self.high, self.carrier) = (false, 0);
         self.chains = Chain::all();
         self.raw = RawBurst::default();
-        self.radio.receive(CENTER_HZ)?;
+        self.radio.modulation(mode == Mode::Fsk)?;
+        self.fsk.clear();
         self.edges.enable(mode != Mode::Scan)
     }
 
@@ -162,8 +194,16 @@ impl<'a> Snooper<'a> {
                 chain.peak_dbm = chain.peak_dbm.max(dbm);
             }
         }
+        self.carrier = if self.high && dbm > CARRIER_DBM {
+            self.carrier + 1
+        } else {
+            0
+        };
         while let Some(span) = self.edges.next() {
             self.last_edge = Instant::now();
+            // The next span has the other level.
+            self.high = !span.high;
+            self.carrier = 0;
             if self.mode == Mode::Unfiltered {
                 self.print_unfiltered(span);
             }
@@ -173,6 +213,9 @@ impl<'a> Snooper<'a> {
                 }
             }
         }
+        if self.carrier >= CARRIER_ROUNDS && self.mode == Mode::Decode {
+            return self.receive_fsk();
+        }
         if self.last_edge.elapsed() > QUIET {
             self.last_edge = Instant::now();
             for i in 0..self.chains.len() {
@@ -180,12 +223,65 @@ impl<'a> Snooper<'a> {
                     self.handle(i, span);
                 }
                 if let Some(burst) = self.chains[i].decoder.flush() {
-                    self.print_burst(i, &burst);
+                    self.end_burst(i, &burst);
                 }
             }
             if let Some(spans) = self.raw.flush() {
                 self.print_raw(&spans);
             }
+        }
+        Ok(())
+    }
+
+    /// Receives the rest of what may be an FSK transmission. Its copies are the same, so missing the start does not matter.
+    fn receive_fsk(&mut self) -> anyhow::Result<()> {
+        self.radio.modulation(true)?;
+        self.edges.enable(true)?;
+        let started = Instant::now();
+        let mut decoder = FskDecoder::default();
+        let mut peak = i16::MIN;
+        let mut silent = 0;
+        while silent < 2 && started.elapsed() < FSK_LONGEST {
+            sleep(Duration::from_millis(2));
+            let dbm = self.radio.rssi_dbm()?;
+            peak = peak.max(dbm);
+            silent = if dbm > CARRIER_DBM { 0 } else { silent + 1 };
+            while let Some(span) = self.edges.next() {
+                decoder.push(span);
+            }
+        }
+        self.enter_quietly(self.mode)?;
+        if let Some(burst) = decoder.take() {
+            self.print_burst(peak, &burst);
+        }
+        Ok(())
+    }
+
+    /// Prints what is received while there is a carrier.
+    fn record_fsk(&mut self) -> anyhow::Result<()> {
+        let dbm = self.radio.rssi_dbm()?;
+        self.status_peak_dbm = self.status_peak_dbm.max(dbm);
+        let carrier = dbm > FSK_CARRIER_DBM;
+        while let Some(span) = self.edges.next() {
+            if carrier && self.fsk.len() < FSK_SPANS {
+                self.fsk.push(span);
+            }
+        }
+        if carrier || self.fsk.is_empty() {
+            return Ok(());
+        }
+        let spans = std::mem::take(&mut self.fsk);
+        info!(
+            "FSK: {} spans, {} us",
+            spans.len(),
+            spans.iter().map(|s| s.us).sum::<u32>()
+        );
+        for line in spans.chunks(100) {
+            let text: String = line
+                .iter()
+                .map(|s| format!("{}{} ", if s.high { '+' } else { '-' }, s.us))
+                .collect();
+            info!("{text}");
         }
         Ok(())
     }
@@ -200,15 +296,19 @@ impl<'a> Snooper<'a> {
         }
         // The decoder also runs in raw mode, for the signal strength and as a cross-check.
         if let Some(burst) = self.chains[chain].decoder.push(span) {
-            self.print_burst(chain, &burst);
+            self.end_burst(chain, &burst);
         }
     }
 
-    fn print_burst(&mut self, chain: usize, burst: &Burst) {
-        let Some((bits, repeats)) = burst.best() else { return };
+    fn end_burst(&mut self, chain: usize, burst: &Burst) {
         let peak = std::mem::replace(&mut self.chains[chain].peak_dbm, i16::MIN);
+        self.print_burst(peak, burst);
+    }
+
+    fn print_burst(&mut self, peak: i16, burst: &Burst) {
+        let Some((bits, repeats)) = burst.best() else { return };
         // Noise now and then looks like one short packet. It is only worth a line in raw mode.
-        if repeats < 2 && !matches!(bits.len, 36 | 37) && self.mode != Mode::Raw {
+        if repeats < 2 && !matches!(bits.len, 36 | 37 | EMAX_BITS) && self.mode != Mode::Raw {
             return;
         }
         let reception = Reception {

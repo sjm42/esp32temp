@@ -8,6 +8,7 @@ Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
   the same radio
 - **Prologue** compatible temperature and humidity sensors, such as Biltema 84-0820 and 84-0871, with the same radio
 - **Globaltronics GT-WT-03** compatible temperature and humidity sensors, such as Biltema 84-0807, with the same radio
+- **Emax** compatible temperature and humidity sensors, such as Horisont 193006, with the same radio although they use FSK
 
 The devices, with pictures, are in [Supported hardware](docs/supported-hardware.md).
 
@@ -95,6 +96,8 @@ the same channel would be mixed up with yours.
 The IDs of GT-WT-03 sensors are written the same way, as `gtwt03-1-59` or `gtwt03-1-XX`. They stay the same when the
 batteries are replaced, but with only 256 different ones a neighbour's sensor can have the same.
 
+Those of Emax sensors are written as `emax-1-47B` or `emax-1-XX`, and change when the batteries are replaced.
+
 Rubicson sensors also choose another ID at every start, but have no channel switch. **`rubicson-XX` stands for the latest one
 heard that is not listed itself.** That serves one sensor well. With two, list the other as `rubicson-0A` and change that when
 you replace its batteries. A neighbour's sensor would be taken for yours.
@@ -172,13 +175,14 @@ cable still plugged in for power. At a desktop computer an open port did no harm
 ## Radio modes
 
 `./monitor <address> <mode>` switches over the network. Over the USB serial port, send a single key. The firmware starts in
-decode mode. It accepts no sensors in scan mode.
+decode mode. It accepts no sensors in scan and FSK raw mode.
 
 | Key | Mode                                                                          |
 |-----|-------------------------------------------------------------------------------|
 | `d` | Decode: one summary and one verdict per burst                                 |
 | `r` | Raw: pulse/gap lengths in us of each burst, one line per packet, then decode  |
 | `u` | Unfiltered: every span including noise, and decoding goes on                  |
+| `f` | FSK raw: the same for the [Emax protocol](#emax-protocol), while there is a strong signal  |
 | `s` | Scan: peak RSSI in 36 steps over 433.05-434.79 MHz, reported every 10 s       |
 | `?` | Show the mode and the keys                                                    |
 
@@ -276,6 +280,38 @@ needs 3 identical copies too.
 What is "known" is from the description in [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/gt_wt_03.c),
 and so is the check byte.
 
+## Emax protocol
+
+Sent by the Horisont 193006, and by sensors for weather stations of many names, the Altronics X7064A among them. It is the
+only one here that uses FSK: the carrier stays on and its frequency carries the bits, 90 us each, the higher one for 1.
+
+One CC1101 receives this and the others. In decode mode, a carrier that stays on for some 6 ms is no pulse of the other
+sensors. The radio then switches to FSK until the carrier ends, and hears nothing else for about 0.1 s. The packet comes three
+times in 110 ms, so the first copy is lost and the other two arrive. A signal weaker than `CARRIER_DBM` in
+`src/device/snooper.rs`, -80 dBm, does not make it switch. The other modes do not switch either; FSK raw mode shows only these.
+
+Each copy has alternating bits, the bytes CA CA 54, and these 32 bytes:
+
+| Bits | Field             | Observed with a Horisont 193006                          |
+|------|-------------------|----------------------------------------------------------|
+| 12   | Constant          | 0xAAA                                                    |
+| 4    | Channel           | Matches all three switch positions                       |
+| 12   | ID                | 0x47B and 0xA05, and another one with other batteries    |
+| 1    | Battery low       | 0 with new batteries, 1 with 2.57 V                      |
+| 1    | Transmit button   | 1 when TX was pressed                                    |
+| 2    | Type              | 01                                                       |
+| 4    | Constant          | 0xA                                                      |
+| 8    | Temperature       | Highest 8 of 12 bits: in tenths of a degree Celsius, plus 500 |
+| 8    | Constant          | 0xAA                                                     |
+| 4    | Temperature       | Lowest 4 bits. Matches the display                       |
+| 8    | Humidity in %     | Matches the display                                      |
+| 184  | Constant          | 0xAA 23 times. Up to 10 wrong bits are accepted          |
+| 8    | Check byte        | Sum of the 31 bytes before it, less 0x9A                 |
+
+The constant bits make one copy enough. The protocol is described in
+[rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/emax.c), which knows the check byte and the temperature in
+Celsius with type 11 only. Sensors that send Fahrenheit do not subtract 0x9A, and are rejected here.
+
 ## Code
 
 `src/*.rs` is plain Rust with the host tests; `src/device/` needs the chip.
@@ -283,6 +319,7 @@ and so is the check byte.
 | File                          | Purpose                                                    |
 |-------------------------------|------------------------------------------------------------|
 | `src/decoder.rs`              | Pulses to readings                                         |
+| `src/fsk.rs`                  | The same for FSK                                           |
 | `src/ds18b20.rs`              | DS18B20 data format                                        |
 | `src/sensor.rs`               | Sensor IDs and what all sensors have in common             |
 | `src/registry.rs`             | What was heard, and the latest reading of each sensor      |

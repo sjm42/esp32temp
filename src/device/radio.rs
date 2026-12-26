@@ -49,6 +49,17 @@ const PROFILE: &[(Config, u8)] = &[
     (Config::TEST0, 0x09),
 ];
 
+/// What differs for FSK sensors: they send 11.1 kBaud.
+const FSK: &[(Config, u8)] = &[
+    (Config::MDMCFG4, 0x58), // 325 kHz bandwidth, 11.1 kBaud
+    (Config::MDMCFG3, 0xC0),
+    (Config::MDMCFG2, 0x00), // 2-FSK, no sync word
+    (Config::DEVIATN, 0x47), // 47.6 kHz
+    (Config::AGCCTRL2, 0x43),
+    (Config::AGCCTRL1, 0x40),
+    (Config::AGCCTRL0, 0x91),
+];
+
 pub struct Radio<'a> {
     spi: SpiDeviceDriver<'a, &'a SpiDriver<'a>>,
 }
@@ -91,6 +102,17 @@ impl<'a> Radio<'a> {
         self.write(Config::FREQ0, word as u8)?;
         self.strobe(Command::SRX)?;
         self.wait_for(MARC_RX)
+    }
+
+    /// Switches between FSK and OOK, then receives.
+    pub fn modulation(&mut self, fsk: bool) -> anyhow::Result<()> {
+        self.strobe(Command::SIDLE)?;
+        self.wait_for(MARC_IDLE)?;
+        for &(register, value) in FSK {
+            let ook = PROFILE.iter().find(|(r, _)| *r == register).map_or(0x47, |(_, v)| *v);
+            self.write(register, if fsk { value } else { ook })?;
+        }
+        self.receive(CENTER_HZ)
     }
 
     pub fn rssi_dbm(&mut self) -> anyhow::Result<i16> {
