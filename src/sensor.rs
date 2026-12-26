@@ -22,12 +22,21 @@ pub enum Model {
     Prologue,
     /// Globaltronics GT-WT-03, sold under several names, Biltema 84-0807 among them
     GtWt03,
+    /// Sold under several names, Clas Ohlson 36-9236 among them. Some measure no humidity.
+    Nexus,
     /// Sold under several names, Altronics X7064A and Horisont 193006 among them
     Emax,
 }
 
 impl Model {
-    const ALL: [Self; 5] = [Self::Auriol, Self::Rubicson, Self::Prologue, Self::GtWt03, Self::Emax];
+    const ALL: [Self; 6] = [
+        Self::Nexus,
+        Self::Auriol,
+        Self::Rubicson,
+        Self::Prologue,
+        Self::GtWt03,
+        Self::Emax,
+    ];
 
     /// Part of the sensor's ID, its MQTT topic and its name in Home Assistant, so it must never change.
     pub fn tag(self) -> &'static str {
@@ -36,6 +45,7 @@ impl Model {
             Self::Rubicson => "rubicson",
             Self::Prologue => "prologue",
             Self::GtWt03 => "gtwt03",
+            Self::Nexus => "nexus",
             Self::Emax => "emax",
         }
     }
@@ -47,26 +57,27 @@ impl Model {
             Self::Rubicson => ("Rubicson", "compatible"),
             Self::Prologue => ("Prologue", "compatible"),
             Self::GtWt03 => ("Globaltronics", "GT-WT-03 compatible"),
+            Self::Nexus => ("Nexus", "compatible"),
             Self::Emax => ("Emax", "compatible"),
         }
     }
 
     /// Whether the channel is part of the ID. A Prologue often chooses another ID when it starts, from only a few, so that
-    /// two of them can have the same. A GT-WT-03 keeps its own, but there are only 256. An Emax chooses another one with
+    /// two of them can have the same. A GT-WT-03 keeps its own, but there are only 256. An Emax and a Nexus choose another one with
     /// new batteries, and then only the channel tells two of them apart.
     fn by_channel(self) -> bool {
-        matches!(self, Self::Prologue | Self::GtWt03 | Self::Emax)
+        matches!(self, Self::Prologue | Self::GtWt03 | Self::Nexus | Self::Emax)
     }
 
     /// Whether it chooses another ID when it starts. An Auriol keeps its own.
     fn changes_id(self) -> bool {
-        matches!(self, Self::Prologue | Self::Rubicson | Self::Emax)
+        matches!(self, Self::Prologue | Self::Rubicson | Self::Nexus | Self::Emax)
     }
 
     /// Hex digits in an ID.
     fn digits(self) -> usize {
         match self {
-            Self::Auriol | Self::Rubicson | Self::Prologue | Self::GtWt03 => 2,
+            Self::Auriol | Self::Rubicson | Self::Prologue | Self::GtWt03 | Self::Nexus => 2,
             Self::Emax => 3,
         }
     }

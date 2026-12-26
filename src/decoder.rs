@@ -9,7 +9,7 @@ use crate::{
     sensor::Model,
 };
 
-/// The length tells these two apart: only by chance would the check byte of one be a wrong humidity of the other.
+/// Also those of a Nexus, which has the humidity where a Rubicson has its check byte.
 pub const RUBICSON_BITS: u32 = 36;
 /// The meaning of the last bit is unknown.
 pub const AURIOL_BITS: u32 = 37;
@@ -425,9 +425,13 @@ impl Reading {
         }
     }
 
-    /// id:8 batt:1 button:1 channel:2 temp:12 const:4, then humidity:8 and one more bit (Auriol) or crc:8 (Rubicson)
+    /// id:8 batt:1 button:1 channel:2 temp:12 const:4, then humidity:8 and one more bit (Auriol), crc:8 (Rubicson) or
+    /// humidity:8 (Nexus)
     fn parse_auriol(bits: Bits) -> Result<Self, Reject> {
         let (model, value, trailing) = match bits.len {
+            RUBICSON_BITS if bits.value as u8 != rubicson_crc((bits.value >> 8) as u32) => {
+                (Model::Nexus, bits.value, None)
+            }
             RUBICSON_BITS => (Model::Rubicson, bits.value, None),
             AURIOL_BITS => (Model::Auriol, bits.value >> 1, Some(bits.value & 1 == 1)),
             other => return Err(Reject::Length(other)),
@@ -439,10 +443,13 @@ impl Reading {
         }
         let last = field(0, 8) as u8;
         let humidity = if model == Model::Rubicson {
-            if last != rubicson_crc((value >> 8) as u32) {
-                return Err(Reject::Checksum);
-            }
             None
+        } else if model == Model::Nexus && last == 0 {
+            // It does not measure humidity.
+            None
+        } else if model == Model::Nexus && last > 100 {
+            // More likely a damaged Rubicson.
+            return Err(Reject::Checksum);
         } else if last > 100 {
             return Err(Reject::Humidity(last));
         } else {
@@ -553,6 +560,17 @@ impl Reading {
             temp_x10,
             humidity: Some(humidity),
             trailing: None,
+        })
+    }
+
+    /// The same packet read as one of a Nexus, whose humidity is by chance the check byte of a Rubicson. That happens to one
+    /// in 256.
+    pub fn as_nexus(self, bits: Bits) -> Option<Self> {
+        let last = bits.value as u8;
+        (self.model == Model::Rubicson && last <= 100).then_some(Self {
+            model: Model::Nexus,
+            humidity: (last > 0).then_some(last),
+            ..self
         })
     }
 
@@ -917,10 +935,24 @@ mod tests {
     }
 
     #[test]
+    fn accepts_captures_from_a_nexus() {
+        // The display showed 25.1 C and 29 % for the last one.
+        for (value, temp_x10, humidity) in [(0x2C80F4F21, 244, 33), (0x2C80F9F1E, 249, 30), (0x2C80FBF1D, 251, 29)] {
+            let r = Reading::accept(short(value, 36), 8).unwrap();
+            assert_eq!(r.sensor().to_string(), "nexus-1-2C");
+            assert_eq!((r.temp_x10, r.humidity, r.battery_ok), (temp_x10, Some(humidity), true));
+        }
+    }
+
+    #[test]
     fn a_damaged_rubicson_is_not_an_auriol() {
         for bit in (0..8).chain(12..36) {
             let value = 0xFB8103F67 ^ 1 << bit;
-            assert_eq!(Reading::parse(short(value, 36)), Err(Reject::Checksum), "{bit}");
+            // It can only pass for a Nexus, which has no check byte. The registry knows better.
+            match Reading::parse(short(value, 36)) {
+                Ok(r) => assert_eq!(r.model, Model::Nexus, "{bit}"),
+                Err(e) => assert_eq!(e, Reject::Checksum, "{bit}"),
+            }
         }
     }
 

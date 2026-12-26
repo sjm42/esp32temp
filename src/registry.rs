@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::{
     decoder::{Bits, Reading, Reject},
     rfc3339,
-    sensor::{Measurement, SensorId},
+    sensor::{Measurement, Model, SensorId},
     settings::Settings,
 };
 
@@ -85,7 +85,7 @@ pub struct Registry {
 impl Registry {
     /// A transmission received by radio.
     pub fn record(&mut self, r: Reception) -> Result<Reading, Reject> {
-        let result = Reading::accept(r.bits, r.repeats);
+        let result = Reading::accept(r.bits, r.repeats).and_then(|reading| self.nexus_or_rubicson(reading, &r));
         self.seq += 1;
         self.heard.truncate(MAX_HEARD - 1);
         self.heard.push_front(Heard {
@@ -104,6 +104,27 @@ impl Registry {
             copies: r.copies,
         };
         self.store(reading.sensor(), reading.into(), link, r.at_s, r.utc);
+        Ok(reading)
+    }
+
+    /// These two differ only in the last byte, which can fit both by chance. A sensor heard lately tells which one it is.
+    fn nexus_or_rubicson(&self, reading: Reading, r: &Reception) -> Result<Reading, Reject> {
+        let known = |id| {
+            let mut sensors = self.radio.iter();
+            sensors.any(|s| s.id == id && r.at_s.saturating_sub(s.at_s) <= OFFLINE_AFTER_S)
+        };
+        if let Some(nexus) = reading.as_nexus(r.bits)
+            && known(nexus.sensor())
+        {
+            return Ok(nexus);
+        }
+        let rubicson = Reading {
+            model: Model::Rubicson,
+            ..reading
+        };
+        if reading.model == Model::Nexus && known(rubicson.sensor()) && !known(reading.sensor()) {
+            return Err(Reject::Checksum);
+        }
         Ok(reading)
     }
 
@@ -263,7 +284,7 @@ impl Published {
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests {
     use super::*;
-    use crate::{decoder::Coding, sensor::Model, settings::NamedSensor};
+    use crate::{decoder::Coding, settings::NamedSensor};
 
     pub const WIRED: SensorId = SensorId::Wired(0x281C_B801_0000_00A2);
 
@@ -511,5 +532,38 @@ pub(crate) mod tests {
             r.record(reception(id, u64::from(id))).unwrap();
         }
         assert_eq!(r.published(&listed(&[], true), 300).len(), MAX_SENSORS);
+    }
+
+    /// From a Clas Ohlson 36-9236 at 24.1 degrees, with this last byte.
+    fn nexus(last: u8, at_s: u64) -> Reception {
+        let value = 0x2C80F1F00 | u128::from(last);
+        Reception {
+            bits: Bits {
+                value,
+                len: 36,
+                ..Bits::default()
+            },
+            ..reception(0, at_s)
+        }
+    }
+
+    #[test]
+    fn a_known_sensor_tells_nexus_from_rubicson() {
+        let id = |r: Result<Reading, Reject>| r.map(|r| (r.sensor().to_string(), r.humidity));
+        // At 24.1 degrees, this humidity is the check byte of a Rubicson.
+        let both = 91;
+        let mut registry = Registry::default();
+        assert_eq!(id(registry.record(nexus(29, 0))), Ok(("nexus-1-2C".into(), Some(29))));
+        assert_eq!(
+            id(registry.record(nexus(both, 57))),
+            Ok(("nexus-1-2C".into(), Some(both)))
+        );
+        assert_eq!(id(registry.record(nexus(both, 5000))), Ok(("rubicson-2C".into(), None)));
+        // Now a Rubicson is known, so another byte is damage.
+        assert_eq!(id(registry.record(nexus(29, 5057))), Err(Reject::Checksum));
+        // Without humidity, and no humidity at all.
+        let mut registry = Registry::default();
+        assert_eq!(id(registry.record(nexus(0, 0))), Ok(("nexus-1-2C".into(), None)));
+        assert_eq!(id(registry.record(nexus(101, 0))), Err(Reject::Checksum));
     }
 }

@@ -8,6 +8,7 @@ Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
   Horisont 193002, with the same radio
 - **Prologue** compatible temperature and humidity sensors, such as Biltema 84-0820 and 84-0871, with the same radio
 - **Globaltronics GT-WT-03** compatible temperature and humidity sensors, such as Biltema 84-0807, with the same radio
+- **Nexus** compatible temperature and humidity sensors, such as Clas Ohlson 36-9236, with the same radio
 - **Emax** compatible temperature and humidity sensors, such as Horisont 193006, with the same radio although they use FSK
 
 The devices, with pictures, are in [Supported hardware](docs/supported-hardware.md).
@@ -96,7 +97,8 @@ the same channel would be mixed up with yours.
 The IDs of GT-WT-03 sensors are written the same way, as `gtwt03-1-59` or `gtwt03-1-XX`. They stay the same when the
 batteries are replaced, but with only 256 different ones a neighbour's sensor can have the same.
 
-Those of Emax sensors are written as `emax-1-47B` or `emax-1-XX`, and change when the batteries are replaced.
+Those of Nexus and Emax sensors are written as `nexus-1-2C` and `emax-1-47B`, or `nexus-1-XX` and `emax-1-XX`, and change
+when the batteries are replaced.
 
 Rubicson sensors also choose another ID at every start, but have no channel switch. **`rubicson-XX` stands for the latest one
 heard that is not listed itself.** That serves one sensor well. With two, list the other as `rubicson-0A` and change that when
@@ -231,6 +233,19 @@ with new batteries. With 2.30 V, that of the MTX and the Bright is 0 from the fi
 
 Apart from that, the number of bits tells the two protocols apart, and a wrong check byte rejects the packet. Packets of other
 lengths are printed as rejected.
+
+## Nexus protocol
+
+Sent by the Clas Ohlson 36-9236. Everything is as in the [Rubicson protocol](#rubicson-protocol), 36 bits too, except that the
+last 8 are the humidity. Some 10 copies arrive. The sensor's ID is written with its channel, as `nexus-1-2C`.
+
+A packet is taken for a Rubicson if its last 8 bits are the right check byte for that, and otherwise for a Nexus if they are at
+most 100. Both can be wrong: the humidity of a Nexus is that check byte once in 256 times by chance, and a damaged Rubicson can
+look like a Nexus. So if only one of the two has been heard with this ID in the last 10 minutes, it is that one. In addition,
+3 identical copies are needed.
+
+A humidity of 0 is taken for a sensor that does not measure it. That, and the whole protocol, is described in
+[rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/nexus.c).
 
 ## Prologue protocol
 

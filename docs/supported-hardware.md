@@ -12,6 +12,7 @@
 | [Bright 021295](#bright-021295)                             | 433 MHz, temperature               | Supported        |
 | [Horisont 193002](#horisont-193002)                         | 433 MHz, temperature               | Supported        |
 | [Horisont 193006](#horisont-193006)                         | 433 MHz, temperature and humidity  | Supported        |
+| [Clas Ohlson 36-9236](#clas-ohlson-36-9236)                 | 433 MHz, temperature and humidity  | Supported        |
 
 Wiring of the DS18B20 and the radio, and the radio protocols, are in the [README](../README.md).
 
@@ -249,3 +250,31 @@ both kinds.
 | <a href="hardware/horisont-193006-display.jpg"><img src="hardware/horisont-193006-display.jpg" height="200" alt="Display"></a> | <a href="hardware/horisont-193006-front.jpg"><img src="hardware/horisont-193006-front.jpg" height="200" alt="Front"></a> | <a href="hardware/horisont-193006-back.jpg"><img src="hardware/horisont-193006-back.jpg" height="200" alt="Back"></a> | <a href="hardware/horisont-193006-battery-compartment.jpg"><img src="hardware/horisont-193006-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> | <a href="hardware/horisont-193006-package.jpg"><img src="hardware/horisont-193006-package.jpg" height="200" alt="Package"></a> | <a href="hardware/horisont-193006-package-back.jpg"><img src="hardware/horisont-193006-package-back.jpg" height="200" alt="Back of the package"></a> |
 | :---: | :---: | :---: | :---: | :---: | :---: |
 | Display | Front | Back | Buttons and channel switch | Package | Back of the package |
+
+## Clas Ohlson 36-9236
+
+Sold as **"Extra Sensor for 36-8991"**, "Lämpötila-anturi/kosteusmittari" in Finnish. It is an additional sensor for the weather
+station **Clas Ohlson 36-8991**, with a display of its own. The label also calls it S692.
+
+It uses the [Nexus protocol](../README.md#nexus-protocol), so its ID is written like `nexus-1-2C`.
+**List it as `nexus-1-XX`**, whichever one is on channel 1, as its ID changes with the batteries.
+
+| Observed with two sensors |                                                                      |
+|---------------------------|----------------------------------------------------------------------|
+| Sends                     | Temperature in steps of 0.1 °C, humidity, battery state, channel     |
+| Interval                  | 57 s on channel 1, 67 s on channel 2, 79 s on channel 3              |
+| Channel                   | All three work                                                       |
+| ID                        | **Another one after a battery change**: `2C` became `AC`, and `80` became `50` |
+| Low battery               | Reported with two cells of 1.15 V, from the first transmission on. The display shows a battery symbol then, and can hardly be read |
+
+| From the package and labels |                                                   |
+|-----------------------------|---------------------------------------------------|
+| Measures                    | Temperature and humidity                          |
+| Batteries                   | 2 x AAA, not included                             |
+| Controls                    | Channel switch 1-3 in the battery compartment     |
+| Batch                       | 24091281582                                       |
+| EAN                         | 7393173400085                                     |
+
+| <a href="hardware/clas-ohlson-36-9236-front.jpg"><img src="hardware/clas-ohlson-36-9236-front.jpg" height="200" alt="Front"></a> | <a href="hardware/clas-ohlson-36-9236-back.jpg"><img src="hardware/clas-ohlson-36-9236-back.jpg" height="200" alt="Back"></a> | <a href="hardware/clas-ohlson-36-9236-battery-compartment.jpg"><img src="hardware/clas-ohlson-36-9236-battery-compartment.jpg" height="200" alt="Channel switch"></a> | <a href="hardware/clas-ohlson-36-9236-package.jpg"><img src="hardware/clas-ohlson-36-9236-package.jpg" height="200" alt="Package"></a> | <a href="hardware/clas-ohlson-36-9236-package-back.jpg"><img src="hardware/clas-ohlson-36-9236-package-back.jpg" height="200" alt="Back of the package"></a> |
+| :---: | :---: | :---: | :---: | :---: |
+| Front | Back | Channel switch | Package | Back of the package |
