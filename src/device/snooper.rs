@@ -41,16 +41,35 @@ enum Mode {
     Decode,
 }
 
+/// A noise filter and the decoder for what it lets through. Each chain receives everything.
+struct Chain {
+    deglitch: Deglitch,
+    decoder: BurstDecoder,
+    /// Strongest signal while the current burst was received.
+    peak_dbm: i16,
+}
+
+impl Chain {
+    fn all() -> [Self; 2] {
+        [
+            (Deglitch::slow(), BurstDecoder::gaps()),
+            (Deglitch::fast(), BurstDecoder::pulses()),
+        ]
+        .map(|(deglitch, decoder)| Self {
+            deglitch,
+            decoder,
+            peak_dbm: i16::MIN,
+        })
+    }
+}
+
 pub struct Snooper<'a> {
     app: Arc<App>,
     radio: Radio<'a>,
     edges: Edges<'a>,
     mode: Mode,
-    deglitch: Deglitch,
-    decoder: BurstDecoder,
+    chains: [Chain; 2],
     raw: RawBurst,
-    /// Strongest signal while the current burst was received.
-    peak_dbm: i16,
     /// Strongest signal since the last status line.
     status_peak_dbm: i16,
     last_edge: Instant,
@@ -71,10 +90,8 @@ impl<'a> Snooper<'a> {
             radio,
             edges,
             mode: Mode::Decode,
-            deglitch: Deglitch::default(),
-            decoder: BurstDecoder::default(),
+            chains: Chain::all(),
             raw: RawBurst::default(),
-            peak_dbm: i16::MIN,
             status_peak_dbm: i16::MIN,
             last_edge: Instant::now(),
             window: Instant::now(),
@@ -131,8 +148,7 @@ impl<'a> Snooper<'a> {
     fn enter(&mut self, mode: Mode) -> anyhow::Result<()> {
         info!("Mode: {mode:?}");
         self.mode = mode;
-        self.deglitch = Deglitch::default();
-        self.decoder = BurstDecoder::default();
+        self.chains = Chain::all();
         self.raw = RawBurst::default();
         self.radio.receive(CENTER_HZ)?;
         self.edges.enable(mode != Mode::Scan)
@@ -141,48 +157,56 @@ impl<'a> Snooper<'a> {
     fn receive(&mut self) -> anyhow::Result<()> {
         let dbm = self.radio.rssi_dbm()?;
         self.status_peak_dbm = self.status_peak_dbm.max(dbm);
-        if self.decoder.receiving() {
-            self.peak_dbm = self.peak_dbm.max(dbm);
+        for chain in &mut self.chains {
+            if chain.decoder.receiving() {
+                chain.peak_dbm = chain.peak_dbm.max(dbm);
+            }
         }
         while let Some(span) = self.edges.next() {
             self.last_edge = Instant::now();
             if self.mode == Mode::Unfiltered {
                 self.print_unfiltered(span);
             }
-            if let Some(span) = self.deglitch.push(span) {
-                self.handle(span);
+            for i in 0..self.chains.len() {
+                if let Some(span) = self.chains[i].deglitch.push(span) {
+                    self.handle(i, span);
+                }
             }
         }
         if self.last_edge.elapsed() > QUIET {
             self.last_edge = Instant::now();
-            if let Some(span) = self.deglitch.flush() {
-                self.handle(span);
+            for i in 0..self.chains.len() {
+                if let Some(span) = self.chains[i].deglitch.flush() {
+                    self.handle(i, span);
+                }
+                if let Some(burst) = self.chains[i].decoder.flush() {
+                    self.print_burst(i, &burst);
+                }
             }
             if let Some(spans) = self.raw.flush() {
                 self.print_raw(&spans);
-            }
-            if let Some(burst) = self.decoder.flush() {
-                self.print_burst(&burst);
             }
         }
         Ok(())
     }
 
-    fn handle(&mut self, span: Span) {
+    fn handle(&mut self, chain: usize, span: Span) {
+        // Only what the first filter lets through is printed.
         if self.mode == Mode::Raw
+            && chain == 0
             && let Some(spans) = self.raw.push(span)
         {
             self.print_raw(&spans);
         }
         // The decoder also runs in raw mode, for the signal strength and as a cross-check.
-        if let Some(burst) = self.decoder.push(span) {
-            self.print_burst(&burst);
+        if let Some(burst) = self.chains[chain].decoder.push(span) {
+            self.print_burst(chain, &burst);
         }
     }
 
-    fn print_burst(&mut self, burst: &Burst) {
+    fn print_burst(&mut self, chain: usize, burst: &Burst) {
         let Some((bits, repeats)) = burst.best() else { return };
-        let peak = std::mem::replace(&mut self.peak_dbm, i16::MIN);
+        let peak = std::mem::replace(&mut self.chains[chain].peak_dbm, i16::MIN);
         // Noise now and then looks like one short packet. It is only worth a line in raw mode.
         if repeats < 2 && !matches!(bits.len, 36 | 37) && self.mode != Mode::Raw {
             return;

@@ -1,4 +1,4 @@
-//! OOK pulse-distance decoder. No hardware dependencies.
+//! OOK decoder, for bits in the gaps between pulses or in the length of the pulses. No hardware dependencies.
 //!
 //! edges -> `Span`s -> `Deglitch` -> `BurstDecoder` -> `Burst` -> `Reading`
 
@@ -12,11 +12,12 @@ pub const RUBICSON_BITS: u32 = 36;
 pub const AURIOL_BITS: u32 = 37;
 /// Without the bit that may follow. The long gaps tell it from the others.
 pub const PROLOGUE_BITS: u32 = 36;
+/// The last bit has no meaning.
+pub const GTWT03_BITS: u32 = 41;
 pub const MIN_REPEATS: usize = 3;
 
 const MAX_BITS: u32 = 128;
-const PULSE_US: std::ops::RangeInclusive<u32> = 250..=900;
-/// Longer than any 36-bit packet, so a repeat still being received cannot end the burst.
+/// Longer than any packet, so a repeat still being received cannot end the burst.
 const BURST_END_US: u32 = 200_000;
 
 /// Time the receiver output stayed at one level.
@@ -26,12 +27,12 @@ pub struct Span {
     pub us: u32,
 }
 
-/// Removes short false pulses and dropouts: a sliding average over the last 400 us with hysteresis.
-///
-/// A weak signal has false pulses of up to some 160 us in its gaps. It takes a high level for 70 % of the window to start a
-/// pulse and a low one for half of it to end the pulse, so pulses come out some 80 us short and gaps that much longer.
-#[derive(Default)]
+/// Removes short false pulses and dropouts: a sliding average with hysteresis.
 pub struct Deglitch {
+    /// Length of the window in samples, and how many of them must be high to start a pulse or to keep it.
+    samples: u32,
+    rise: u32,
+    keep: u32,
     /// The latest samples, the newest in bit 0.
     window: u32,
     /// Time not sampled yet, less than one sample.
@@ -43,10 +44,32 @@ pub struct Deglitch {
 
 impl Deglitch {
     const SAMPLE_US: u32 = 20;
-    const SAMPLES: u32 = 20;
-    const FULL: u32 = (1 << Self::SAMPLES) - 1;
-    const RISE: u32 = Self::SAMPLES * 7 / 10;
-    const FALL: u32 = Self::SAMPLES / 2;
+
+    /// For pulses of about 500 us, over the last 400 us.
+    ///
+    /// A weak signal has false pulses of up to some 160 us in its gaps. It takes a high level for 70 % of the window to
+    /// start a pulse and a low one for half of it to end the pulse, so pulses come out some 80 us short and gaps that much
+    /// longer.
+    pub fn slow() -> Self {
+        Self::new(20, 14, 11)
+    }
+
+    /// For pulses of about 250 us, which `slow` removes, over the last 160 us. Pulses keep their length.
+    pub fn fast() -> Self {
+        Self::new(8, 5, 4)
+    }
+
+    fn new(samples: u32, rise: u32, keep: u32) -> Self {
+        Self {
+            samples,
+            rise,
+            keep,
+            window: 0,
+            rest_us: 0,
+            high: false,
+            us: 0,
+        }
+    }
 
     /// Returns the span that ended, if any. One level cannot change the output more than once.
     pub fn push(&mut self, span: Span) -> Option<Span> {
@@ -56,14 +79,9 @@ impl Deglitch {
         self.us = self.us.saturating_add(samples * Self::SAMPLE_US);
         let mut ended = None;
         // Once the window is full of one level, more of it changes nothing.
-        for n in 1..=samples.min(Self::SAMPLES) {
-            self.window = (self.window << 1 | u32::from(span.high)) & Self::FULL;
-            let highs = self.window.count_ones();
-            let high = if self.high {
-                highs > Self::FALL
-            } else {
-                highs >= Self::RISE
-            };
+        for n in 1..=samples.min(self.samples) {
+            self.window = (self.window << 1 | u32::from(span.high)) & ((1 << self.samples) - 1);
+            let high = self.window.count_ones() >= if self.high { self.keep } else { self.rise };
             if high != self.high {
                 let since = (samples - n) * Self::SAMPLE_US;
                 ended = Some(Span {
@@ -77,7 +95,7 @@ impl Deglitch {
     }
 
     pub fn flush(&mut self) -> Option<Span> {
-        let last = std::mem::take(self);
+        let last = std::mem::replace(self, Self::new(self.samples, self.rise, self.keep));
         (last.us > 0).then_some(Span {
             high: last.high,
             us: last.us,
@@ -85,24 +103,52 @@ impl Deglitch {
     }
 }
 
-/// The gaps that a sensor sends its bits with. Those of one kind are twice as long as those of the other, so a gap of 2 ms
-/// can be a 1 or a 0. Both are tried on everything received.
+/// How a sensor sends its bits.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Gaps {
-    /// 1 ms is 0, 2 ms is 1 and 4 ms ends the packet.
+pub enum Coding {
+    /// Pulses of 500 us. A gap of 1 ms is 0, 2 ms is 1 and 4 ms ends the packet.
     #[default]
-    Short,
-    /// 2 ms is 0, 4 ms is 1 and 9 ms ends the packet.
-    Long,
+    ShortGaps,
+    /// The same with 2 ms for 0, 4 ms for 1 and 9 ms for the end. As a gap of 2 ms can be a 1 or a 0, both kinds are tried
+    /// on everything received.
+    LongGaps,
+    /// A pulse of 250 us and a gap of 600 us is 0, 530 us and 320 us is 1. Pulses and gaps of 850 us start a packet.
+    Pulses,
 }
 
-impl Gaps {
-    /// None: the gap ends the packet, whether it should or not.
-    fn bit(self, us: u32) -> Option<bool> {
-        match (self, us) {
-            (Self::Short, 600..=1450) | (Self::Long, 1500..=2700) => Some(false),
-            (Self::Short, 1500..=2800) | (Self::Long, 3200..=4700) => Some(true),
+/// What a pulse and the gap after it mean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Symbol {
+    Start,
+    Bit(bool),
+    /// The last bit, followed by silence.
+    LastBit(bool),
+    /// The end of the packet, whether it should end here or not.
+    End,
+}
+
+impl Coding {
+    fn symbol(self, pulse_us: u32, gap_us: u32) -> Symbol {
+        let bit = match (self, gap_us) {
+            (Self::Pulses, _) => return Self::pulse_symbol(pulse_us, gap_us),
+            _ if !(250..=900).contains(&pulse_us) => None,
+            (Self::ShortGaps, 600..=1450) | (Self::LongGaps, 1500..=2700) => Some(false),
+            (Self::ShortGaps, 1500..=2800) | (Self::LongGaps, 3200..=4700) => Some(true),
             _ => None,
+        };
+        bit.map_or(Symbol::End, Symbol::Bit)
+    }
+
+    fn pulse_symbol(pulse_us: u32, gap_us: u32) -> Symbol {
+        match (pulse_us, gap_us) {
+            (700..=1100, 550..=1050) => Symbol::Start,
+            (80..=690, 1100..) => Symbol::LastBit(pulse_us > 390),
+            // The sum hardly changes with the signal strength, unlike either length. The pulse is 30 % of it for 0 and 62 %
+            // for 1.
+            (80..=690, 160..) if (650..=1050).contains(&(pulse_us + gap_us)) => {
+                Symbol::Bit(pulse_us * 100 > (pulse_us + gap_us) * 46)
+            }
+            _ => Symbol::End,
         }
     }
 }
@@ -112,7 +158,7 @@ impl Gaps {
 pub struct Bits {
     pub value: u128,
     pub len: u32,
-    pub gaps: Gaps,
+    pub coding: Coding,
 }
 
 impl Bits {
@@ -123,11 +169,11 @@ impl Bits {
 
     /// Whether this is worth keeping, and not noise or a piece of a packet with the other kind of gaps.
     fn plausible(&self) -> bool {
-        match self.gaps {
+        match self.coding {
             // Zeros with long gaps look like ones, and a temperature of 0 has many.
-            Gaps::Short => self.len >= 12 && self.value.count_ones() < self.len,
+            Coding::ShortGaps => self.len >= 12 && self.value.count_ones() < self.len,
             // Ones with short gaps look like zeros. There are never this many in a row.
-            Gaps::Long => self.len >= 24,
+            Coding::LongGaps | Coding::Pulses => self.len >= 24,
         }
     }
 
@@ -165,51 +211,77 @@ impl Burst {
 }
 
 pub struct BurstDecoder {
-    pulse_ok: bool,
-    /// The packet being received, as read with either kind of gaps.
-    packets: [Bits; 2],
+    /// Length of the pulse before the gap being received.
+    pulse_us: u32,
+    /// The packet being received, as read with each coding.
+    packets: Vec<Packet>,
     burst: Burst,
     since_packet_us: u32,
 }
 
-impl Default for BurstDecoder {
-    fn default() -> Self {
+struct Packet {
+    bits: Bits,
+    /// Whether the start was received, for a coding that marks it.
+    started: bool,
+}
+
+impl Packet {
+    fn new(coding: Coding) -> Self {
         Self {
-            pulse_ok: false,
-            packets: [Gaps::Short, Gaps::Long].map(|gaps| Bits {
-                gaps,
+            bits: Bits {
+                coding,
                 ..Bits::default()
-            }),
-            burst: Burst::default(),
-            since_packet_us: 0,
+            },
+            started: coding != Coding::Pulses,
         }
     }
 }
 
 impl BurstDecoder {
+    /// For bits in the gaps, after `Deglitch::slow`.
+    pub fn gaps() -> Self {
+        Self::new(&[Coding::ShortGaps, Coding::LongGaps])
+    }
+
+    /// For bits in the pulses, after `Deglitch::fast`.
+    pub fn pulses() -> Self {
+        Self::new(&[Coding::Pulses])
+    }
+
+    fn new(codings: &[Coding]) -> Self {
+        Self {
+            pulse_us: 0,
+            packets: codings.iter().map(|c| Packet::new(*c)).collect(),
+            burst: Burst::default(),
+            since_packet_us: 0,
+        }
+    }
+
     /// True while a packet is plausibly being received.
     pub fn receiving(&self) -> bool {
-        self.packets.iter().any(|p| p.len >= 4)
+        self.packets.iter().any(|p| p.bits.len >= 4)
     }
 
     /// Returns a burst once nothing has followed its last packet for a while.
     pub fn push(&mut self, span: Span) -> Option<Burst> {
         self.since_packet_us = self.since_packet_us.saturating_add(span.us);
         if span.high {
-            self.pulse_ok = PULSE_US.contains(&span.us);
-            if !self.pulse_ok {
-                self.end_packets();
-            }
+            self.pulse_us = span.us;
         } else {
-            let pulse_ok = std::mem::take(&mut self.pulse_ok);
+            let pulse_us = std::mem::take(&mut self.pulse_us);
             for i in 0..self.packets.len() {
-                match self.packets[i].gaps.bit(span.us).filter(|_| pulse_ok) {
-                    Some(bit) => self.packets[i].push(bit),
-                    // A sync gap, the silence after the last repeat, or an error.
-                    None => self.end_packet(i),
+                let symbol = self.packets[i].bits.coding.symbol(pulse_us, span.us);
+                if let Symbol::Bit(bit) | Symbol::LastBit(bit) = symbol
+                    && self.packets[i].started
+                {
+                    self.packets[i].bits.push(bit);
                 }
-                if self.packets[i].len == MAX_BITS {
+                // Anything but a bit is a sync gap, the silence after the last repeat, or an error.
+                if !matches!(symbol, Symbol::Bit(_)) || self.packets[i].bits.len == MAX_BITS {
                     self.end_packet(i);
+                }
+                if symbol == Symbol::Start {
+                    self.packets[i].started = true;
                 }
             }
         }
@@ -233,11 +305,8 @@ impl BurstDecoder {
     }
 
     fn end_packet(&mut self, i: usize) {
-        let bits = self.packets[i];
-        self.packets[i] = Bits {
-            gaps: bits.gaps,
-            ..Bits::default()
-        };
+        let bits = self.packets[i].bits;
+        self.packets[i] = Packet::new(bits.coding);
         if bits.plausible() {
             self.burst.packets.push(bits);
             self.since_packet_us = 0;
@@ -286,6 +355,7 @@ pub enum Reject {
     Repeats(usize),
     Constant(u8),
     Humidity(u8),
+    Temperature(i16),
     Checksum,
     Type(u8),
 }
@@ -293,10 +363,11 @@ pub enum Reject {
 impl fmt::Display for Reject {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Length(n) => write!(f, "{n} bits instead of {RUBICSON_BITS} or {AURIOL_BITS}"),
+            Self::Length(n) => write!(f, "no known sensor sends {n} bits this way"),
             Self::Repeats(n) => write!(f, "only {n} matching repeats"),
             Self::Constant(c) => write!(f, "constant is {c:04b} instead of 1111"),
             Self::Humidity(h) => write!(f, "humidity {h} % is over 100 %"),
+            Self::Temperature(t) => write!(f, "temperature {:.1} C is out of range", f32::from(*t) / 10.0),
             Self::Checksum => write!(f, "wrong checksum"),
             Self::Type(t) => write!(f, "type is {t} instead of 5 or 9"),
         }
@@ -320,11 +391,16 @@ pub struct Reading {
 }
 
 impl Reading {
-    /// id:8 batt:1 button:1 channel:2 temp:12 const:4, then humidity:8 and one more bit (Auriol) or crc:8 (Rubicson)
     pub fn parse(bits: Bits) -> Result<Self, Reject> {
-        if bits.gaps == Gaps::Long {
-            return Self::parse_prologue(bits);
+        match bits.coding {
+            Coding::ShortGaps => Self::parse_auriol(bits),
+            Coding::LongGaps => Self::parse_prologue(bits),
+            Coding::Pulses => Self::parse_gtwt03(bits),
         }
+    }
+
+    /// id:8 batt:1 button:1 channel:2 temp:12 const:4, then humidity:8 and one more bit (Auriol) or crc:8 (Rubicson)
+    fn parse_auriol(bits: Bits) -> Result<Self, Reject> {
         let (model, value, trailing) = match bits.len {
             RUBICSON_BITS => (Model::Rubicson, bits.value, None),
             AURIOL_BITS => (Model::Auriol, bits.value >> 1, Some(bits.value & 1 == 1)),
@@ -390,6 +466,39 @@ impl Reading {
         })
     }
 
+    /// id:8 humidity:8 low:1 button:1 channel:2 temp:12 check:8 and one more bit
+    fn parse_gtwt03(bits: Bits) -> Result<Self, Reject> {
+        /// Sent when the display shows HH.
+        const HUMIDITY_HIGH: u8 = 110;
+        if bits.len != GTWT03_BITS {
+            return Err(Reject::Length(bits.len));
+        }
+        let field = |shift: u32, width: u32| (bits.value >> shift & ((1 << width) - 1)) as u16;
+        if field(1, 8) as u8 != gtwt03_check((bits.value >> 9) as u32) {
+            return Err(Reject::Checksum);
+        }
+        let humidity = match field(25, 8) as u8 {
+            HUMIDITY_HIGH => 100,
+            h if h > 100 => return Err(Reject::Humidity(h)),
+            h => h,
+        };
+        // It sends -50.1 and 70.1 for what it cannot measure.
+        let temp_x10 = (field(9, 12) << 4) as i16 >> 4;
+        if !(-500..=700).contains(&temp_x10) {
+            return Err(Reject::Temperature(temp_x10));
+        }
+        Ok(Self {
+            model: Model::GtWt03,
+            id: field(33, 8) as u8,
+            battery_ok: field(24, 1) == 0,
+            button: field(23, 1) == 1,
+            channel: field(21, 2) as u8 + 1,
+            temp_x10,
+            humidity: Some(humidity),
+            trailing: None,
+        })
+    }
+
     /// Parses a packet seen `repeats` times in one burst.
     pub fn accept(bits: Bits, repeats: usize) -> Result<Self, Reject> {
         let reading = Self::parse(bits)?;
@@ -408,6 +517,14 @@ fn rubicson_crc(data: u32) -> u8 {
             |crc, _| if crc & 0x80 == 0 { crc << 1 } else { crc << 1 ^ 0x31 },
         )
     })
+}
+
+/// Each bit that is 1 adds (XOR) the value for its place in the byte, whichever byte it is in.
+fn gtwt03_check(data: u32) -> u8 {
+    const PLACES: [u8; 8] = [0x62, 0xC4, 0x88, 0x10, 0x20, 0x40, 0x80, 0x00];
+    (0..32)
+        .filter(|bit| data >> bit & 1 == 1)
+        .fold(0x2D, |sum, bit| sum ^ PLACES[bit % 8])
 }
 
 impl fmt::Display for Reading {
@@ -443,28 +560,28 @@ mod tests {
     const VECTOR: Bits = Bits {
         value: 0xB51FC7EAE,
         len: 37,
-        gaps: Gaps::Short,
+        coding: Coding::ShortGaps,
     };
 
     /// Received from the sensor while its display fell from 24.4 C towards 24 C at 33 %.
     const CAPTURED: Bits = Bits {
         value: 0x11701E3E42,
         len: 37,
-        gaps: Gaps::Short,
+        coding: Coding::ShortGaps,
     };
 
     /// Received from a Biltema 84-0820.
     const PROLOGUE: Bits = Bits {
         value: 0x132C021845,
         len: 37,
-        gaps: Gaps::Long,
+        coding: Coding::LongGaps,
     };
 
     fn short(value: u128, len: u32) -> Bits {
         Bits {
             value,
             len,
-            gaps: Gaps::Short,
+            coding: Coding::ShortGaps,
         }
     }
 
@@ -476,10 +593,18 @@ mod tests {
         Span { high, us }
     }
 
+    /// Received from a Biltema 84-0807 on channel 3. Its display showed 26.6 C and 40 %.
+    const GTWT03: Bits = Bits {
+        value: 0x59_2821_0A59 << 1,
+        len: 41,
+        coding: Coding::Pulses,
+    };
+
     fn transmit(bits: Bits, repeats: usize) -> Vec<Span> {
-        let [zero, one, end] = match bits.gaps {
-            Gaps::Short => [1000, 2000, 4000],
-            Gaps::Long => [1910, 3840, 8650],
+        let [zero, one, end] = match bits.coding {
+            Coding::ShortGaps => [1000, 2000, 4000],
+            Coding::LongGaps => [1910, 3840, 8650],
+            Coding::Pulses => return transmit_pulses(bits, repeats),
         };
         let mut out = Vec::new();
         for _ in 0..repeats {
@@ -493,8 +618,31 @@ mod tests {
         out
     }
 
+    /// The next packet follows at once.
+    fn transmit_pulses(bits: Bits, repeats: usize) -> Vec<Span> {
+        let mut out = Vec::new();
+        for _ in 0..repeats {
+            out.extend([span(true, 870), span(false, 840)].repeat(4));
+            for i in (0..bits.len).rev() {
+                let [pulse, gap] = if bits.value >> i & 1 == 1 {
+                    [530, 320]
+                } else {
+                    [255, 600]
+                };
+                out.extend([span(true, pulse), span(false, gap)]);
+            }
+        }
+        out
+    }
+
+    /// What either chain makes of it.
     fn decode(spans: &[Span]) -> Vec<Burst> {
-        let (mut deglitch, mut decoder) = (Deglitch::default(), BurstDecoder::default());
+        let mut bursts = decode_with(Deglitch::slow(), BurstDecoder::gaps(), spans);
+        bursts.extend(decode_with(Deglitch::fast(), BurstDecoder::pulses(), spans));
+        bursts
+    }
+
+    fn decode_with(mut deglitch: Deglitch, mut decoder: BurstDecoder, spans: &[Span]) -> Vec<Burst> {
         let mut bursts: Vec<_> = spans
             .iter()
             .filter_map(|s| deglitch.push(*s))
@@ -611,7 +759,7 @@ mod tests {
 
     #[test]
     fn clean_pulses_keep_their_length() {
-        let mut deglitch = Deglitch::default();
+        let mut deglitch = Deglitch::slow();
         let spans: Vec<_> = transmit(VECTOR, 2).iter().filter_map(|s| deglitch.push(*s)).collect();
         assert!(spans.len() > 140);
         for (got, sent) in spans[1..].iter().zip(transmit(VECTOR, 2)) {
@@ -712,7 +860,7 @@ mod tests {
         let r = Reading::parse(Bits {
             value: 0x596E_F8CCC,
             len: 36,
-            gaps: Gaps::Long,
+            coding: Coding::LongGaps,
         })
         .unwrap();
         assert_eq!((r.id, r.channel, r.temp_x10, r.humidity), (0x96, 3, -116, None));
@@ -735,6 +883,76 @@ mod tests {
                 assert_eq!(bursts.len(), 1);
                 assert_eq!(bursts[0].packets, [sent; 5]);
             }
+        }
+    }
+
+    #[test]
+    fn accepts_captures_from_a_gtwt03() {
+        for (value, temp_x10, humidity, button) in [
+            (0x59_2821_0A59, 266, 40, false),
+            (0x59_2861_0AD9, 266, 40, true),
+            (0x59_2721_0D49, 269, 39, false),
+        ] {
+            let sent = Bits {
+                value: value << 1,
+                ..GTWT03
+            };
+            let bursts = decode(&transmit(sent, 20));
+            assert_eq!(bursts.len(), 1);
+            assert_eq!(bursts[0].best(), Some((sent, 20)));
+            let r = Reading::accept(sent, 20).unwrap();
+            assert_eq!(
+                (r.model, r.id, r.channel, r.temp_x10, r.humidity, r.button, r.battery_ok),
+                (Model::GtWt03, 0x59, 3, temp_x10, Some(humidity), button, true)
+            );
+        }
+    }
+
+    /// Examples in rtl_433, from another sensor of this kind.
+    #[test]
+    fn parses_what_other_gtwt03_send() {
+        let parse = |inverted: u128| {
+            let r = Reading::parse(Bits {
+                value: (inverted ^ 0xFF_FFFF_FFFF) << 1,
+                ..GTWT03
+            })
+            .unwrap();
+            (r.channel, r.temp_x10, r.humidity, r.battery_ok, r.button)
+        };
+        assert_eq!(parse(0x17_CFBE_FA6A), (1, 261, Some(48), true, true));
+        assert_eq!(parse(0x01_CF6F_11B2), (2, 238, Some(48), false, false));
+        assert_eq!(parse(0x01_C8D0_2B76), (3, -44, Some(55), true, false));
+    }
+
+    #[test]
+    fn rejects_a_damaged_gtwt03() {
+        for bit in 1..41 {
+            let damaged = Bits {
+                value: GTWT03.value ^ 1 << bit,
+                ..GTWT03
+            };
+            // The highest bit of a byte does not count in the check.
+            if matches!(bit, 16 | 24 | 32 | 40) {
+                continue;
+            }
+            assert_eq!(Reading::parse(damaged), Err(Reject::Checksum), "{bit}");
+        }
+    }
+
+    /// Weak signals make pulses shorter and gaps longer, strong ones the other way round, and noise adds false edges.
+    #[test]
+    fn decodes_uneven_gtwt03_pulses() {
+        for change in [-90, -50, 50, 90] {
+            let spans: Vec<_> = transmit(GTWT03, 6)
+                .into_iter()
+                .flat_map(|s| {
+                    let us = s.us.saturating_add_signed(if s.high { change } else { -change });
+                    [span(s.high, us / 2), span(!s.high, 30), span(s.high, us - us / 2 - 30)]
+                })
+                .collect();
+            let (bits, n) = decode(&spans)[0].best().unwrap();
+            assert_eq!(bits, GTWT03, "{change}");
+            assert!(n >= 5, "{change}: {n}");
         }
     }
 

@@ -15,10 +15,12 @@ pub enum Model {
     Rubicson,
     /// Sold under several names, Biltema 84-0820 among them. Some measure no humidity.
     Prologue,
+    /// Globaltronics GT-WT-03, sold under several names, Biltema 84-0807 among them
+    GtWt03,
 }
 
 impl Model {
-    const ALL: [Self; 3] = [Self::Auriol, Self::Rubicson, Self::Prologue];
+    const ALL: [Self; 4] = [Self::Auriol, Self::Rubicson, Self::Prologue, Self::GtWt03];
 
     /// Part of the sensor's ID, its MQTT topic and its name in Home Assistant, so it must never change.
     pub fn tag(self) -> &'static str {
@@ -26,6 +28,7 @@ impl Model {
             Self::Auriol => "auriol",
             Self::Rubicson => "rubicson",
             Self::Prologue => "prologue",
+            Self::GtWt03 => "gtwt03",
         }
     }
 
@@ -35,19 +38,20 @@ impl Model {
             Self::Auriol => ("Auriol", "4-LD5210"),
             Self::Rubicson => ("Rubicson", "compatible"),
             Self::Prologue => ("Prologue", "compatible"),
+            Self::GtWt03 => ("Globaltronics", "GT-WT-03 compatible"),
         }
     }
 
-    /// Whether the channel is part of the ID. It is for sensors that often choose another ID when they start, from only a
-    /// few, so that two of them can have the same.
+    /// Whether the channel is part of the ID. A Prologue often chooses another ID when it starts, from only a few, so that
+    /// two of them can have the same. A GT-WT-03 keeps its own, but there are only 256.
     fn by_channel(self) -> bool {
-        self == Self::Prologue
+        matches!(self, Self::Prologue | Self::GtWt03)
     }
 
     /// Hex digits in an ID.
     fn digits(self) -> usize {
         match self {
-            Self::Auriol | Self::Rubicson | Self::Prologue => 2,
+            Self::Auriol | Self::Rubicson | Self::Prologue | Self::GtWt03 => 2,
         }
     }
 }
@@ -88,10 +92,10 @@ impl SensorId {
     }
 
     pub fn has_humidity(self) -> bool {
-        matches!(
-            self,
-            Self::Radio(Model::Auriol | Model::Prologue, _) | Self::AnyOn(Model::Auriol | Model::Prologue, _)
-        )
+        match self {
+            Self::Radio(model, _) | Self::AnyOn(model, _) => model != Model::Rubicson,
+            Self::Wired(_) => false,
+        }
     }
 
     /// Manufacturer and model.
@@ -218,6 +222,9 @@ mod tests {
         let any = SensorId::AnyOn(Model::Prologue, 2);
         assert_eq!(any.to_string(), "prologue-2-XX");
         assert_eq!("Prologue-2-xx".parse(), Ok(any));
+        let gtwt03 = SensorId::Radio(Model::GtWt03, 0x359);
+        assert_eq!(gtwt03.to_string(), "gtwt03-3-59");
+        assert_eq!("gtwt03-3-59".parse(), Ok(gtwt03));
         // The driver has the family code 0x28 in the lowest byte.
         let wired = SensorId::from_rom(0xA200_0000_01B8_1C28);
         assert_eq!(wired.to_string(), "281CB801000000A2");

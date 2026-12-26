@@ -7,6 +7,7 @@
 | [Suomen Lämpömittari 7350](#suomen-lämpömittari-7350)       | 433 MHz, temperature               | Supported        |
 | [Biltema 84-0820](#biltema-84-0820)                         | 433 MHz, temperature and humidity  | Supported        |
 | [Biltema 84-0871](#biltema-84-0871)                         | 433 MHz, temperature and humidity  | Supported        |
+| [Biltema 84-0807](#biltema-84-0807)                         | 433 MHz, temperature and humidity  | Supported        |
 
 Wiring of the DS18B20 and the radio, and the radio protocols, are in the [README](../README.md).
 
@@ -84,5 +85,36 @@ same [Prologue protocol](../README.md#prologue-protocol): list it as `prologue-1
 | Low battery              | Reported by the first one with two cells of 1.15 V, but not in the first transmission after a start |
 
 | <a href="hardware/biltema-84-0871-front.jpg"><img src="hardware/biltema-84-0871-front.jpg" height="200" alt="Front"></a> | <a href="hardware/biltema-84-0871-back.jpg"><img src="hardware/biltema-84-0871-back.jpg" height="200" alt="Back"></a> | <a href="hardware/biltema-84-0871-battery-compartment.jpg"><img src="hardware/biltema-84-0871-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> | <a href="hardware/biltema-84-0871-package.jpg"><img src="hardware/biltema-84-0871-package.jpg" height="200" alt="Package"></a> | <a href="hardware/biltema-84-0871-package-back.jpg"><img src="hardware/biltema-84-0871-package-back.jpg" height="200" alt="Back of the package"></a> |
+| :---: | :---: | :---: | :---: | :---: |
+| Front | Back | Buttons and channel switch | Package | Back of the package |
+
+## Biltema 84-0807
+
+Sold as **"Vara-anturi sääasemiin / Extra sensor för väderstation"** (extra sensor for weather stations), like the two above, but
+it is another device: it has a display. It is an additional sensor for the weather station **Biltema 84-0806**
+("Lisäanturi sääasemalle 84-0806").
+
+It uses the [GT-WT-03 protocol](../README.md#gt-wt-03-protocol), so its ID is written like `gtwt03-1-59`.
+List it as `gtwt03-1-XX` to accept whichever one is on channel 1.
+
+| Observed with two sensors |                                                                      |
+|---------------------------|----------------------------------------------------------------------|
+| Sends                     | Temperature in steps of 0.1 °C, humidity, battery state, channel, TX button |
+| Interval                  | 57 s on channel 1, 67 s on channel 2, 79 s on channel 3. TX sends at once |
+| Channel                   | Changes without a restart. The ID stays the same                     |
+| ID                        | `59` and `1F` when new, both of batch 24/19. **Both kept their ID when the batteries were replaced**, one of them even after pressing the buttons without batteries |
+| C/F button                | Changes only the display. It always sends Celsius                    |
+| Low battery               | Reported with two cells of 1.15 V, from the first transmission on |
+
+| From the package and labels |                                                   |
+|-----------------------------|---------------------------------------------------|
+| Measures                    | Temperature: -20..+60 °C. Humidity is not mentioned, but the picture shows it |
+| Frequency                   | 433 MHz, less than -5 dBm                         |
+| Range                       | At most 50 m in the open                          |
+| Batteries                   | 2 x AAA, not included                             |
+| Controls                    | Channel switch 1-3, TX and C/F buttons, behind the battery cover with two screws |
+| Batch                       | 24/19                                             |
+
+| <a href="hardware/biltema-84-0807-front.jpg"><img src="hardware/biltema-84-0807-front.jpg" height="200" alt="Front"></a> | <a href="hardware/biltema-84-0807-back.jpg"><img src="hardware/biltema-84-0807-back.jpg" height="200" alt="Back"></a> | <a href="hardware/biltema-84-0807-battery-compartment.jpg"><img src="hardware/biltema-84-0807-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> | <a href="hardware/biltema-84-0807-package.jpg"><img src="hardware/biltema-84-0807-package.jpg" height="200" alt="Package"></a> | <a href="hardware/biltema-84-0807-package-back.jpg"><img src="hardware/biltema-84-0807-package-back.jpg" height="200" alt="Back of the package"></a> |
 | :---: | :---: | :---: | :---: | :---: |
 | Front | Back | Buttons and channel switch | Package | Back of the package |

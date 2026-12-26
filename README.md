@@ -6,6 +6,7 @@ Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
 - **Auriol 4-LD5210** temperature and humidity sensors, received with a CC1101 433 MHz radio
 - **Rubicson** compatible temperature sensors, such as Suomen Lämpömittari 7351, with the same radio
 - **Prologue** compatible temperature and humidity sensors, such as Biltema 84-0820 and 84-0871, with the same radio
+- **Globaltronics GT-WT-03** compatible temperature and humidity sensors, such as Biltema 84-0807, with the same radio
 
 The devices, with pictures, are in [Supported hardware](docs/supported-hardware.md).
 
@@ -89,6 +90,9 @@ Prologue sensors often choose another ID when their batteries are replaced, and 
 therefore include the channel, as in `prologue-1-96`. **`prologue-1-XX` stands for whichever Prologue sensor is on channel 1**:
 it keeps its name, topics and history when the ID changes. Give each of your sensors its own channel. A neighbour's sensor on
 the same channel would be mixed up with yours.
+
+The IDs of GT-WT-03 sensors are written the same way, as `gtwt03-1-59` or `gtwt03-1-XX`. They stay the same when the batteries are replaced, but with only 256
+different ones a neighbour's sensor can have the same.
 
 A wireless sensor not heard for 10 minutes is offline, and a wired one after two missed readings.
 
@@ -231,6 +235,34 @@ check byte, so a packet is accepted if at least 3 copies are identical, the type
 
 What is "known" is from the description in [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/prologue.c).
 It has the battery bit the other way round: 1 for a good battery.
+
+## GT-WT-03 protocol
+
+Sent by the Biltema 84-0807, and originally by the Globaltronics GT-WT-03. Here the pulses carry the bits: a pulse of 250 us
+and a gap of 600 us is 0, 530 us and 320 us is 1. Four pulses and gaps of 850 us start each packet. The next packet follows at
+once, and some 21 copies arrive.
+
+The noise filter for the other sensors removes such short pulses, so everything received goes through a second, faster filter
+with a decoder of its own. Raw mode shows only what the slower filter lets through; use unfiltered mode for these sensors.
+
+| Bits | Field             | Observed with a Biltema 84-0807                          |
+|------|-------------------|----------------------------------------------------------|
+| 8    | ID                | 0x59 and 0x1F from two sensors. Stays the same without batteries and on another channel |
+| 8    | Humidity in %     | Matches the display. Known to be 10 when it shows LL and 110 when it shows HH, which is reported as 100 % |
+| 1    | Battery low       | 0 with new batteries, 1 with 2.30 V                      |
+| 1    | Transmit button   | 1 when TX was pressed                                    |
+| 2    | Channel - 1       | Matches all three switch positions                       |
+| 12   | Temperature x 10  | Matches the display. Two's complement, in Celsius even when the display shows Fahrenheit |
+| 8    | Check byte        | See below                                                |
+| 1    | None              | 0                                                        |
+
+The check byte starts as 0x2D. Each bit that is 1 in the first four bytes changes it (XOR) by the value for its place in the
+byte, from the highest: 0x00, 0x80, 0x40, 0x20, 0x10, 0x88, 0xC4, 0x62. The highest bit of a byte is thus not checked: one bit
+of the ID, one of the humidity, the battery bit, and the bit worth 12.8 degrees of the temperature. That is why this protocol
+needs 3 identical copies too.
+
+What is "known" is from the description in [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/gt_wt_03.c),
+and so is the check byte.
 
 ## Code
 

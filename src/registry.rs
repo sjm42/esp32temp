@@ -263,7 +263,7 @@ impl Published {
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests {
     use super::*;
-    use crate::{decoder::Gaps, sensor::Model, settings::NamedSensor};
+    use crate::{decoder::Coding, sensor::Model, settings::NamedSensor};
 
     pub const WIRED: SensorId = SensorId::Wired(0x281C_B801_0000_00A2);
 
@@ -305,7 +305,7 @@ pub(crate) mod tests {
             bits: Bits {
                 value: 0x1200021845 | u128::from(id) << 25,
                 len: 37,
-                gaps: Gaps::Long,
+                coding: Coding::LongGaps,
             },
             ..reception(0, at_s)
         }
