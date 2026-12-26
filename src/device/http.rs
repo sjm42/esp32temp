@@ -43,6 +43,11 @@ use super::{
 };
 
 const MAX_CONNECTIONS: usize = 3;
+/// Bounds buffers and sockets.
+static CONNECTIONS: Semaphore = Semaphore::const_new(MAX_CONNECTIONS);
+/// An update leaves too little memory to serve anything else. This reply needs hardly any.
+const UPDATING: &[u8] = b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\n\
+    Content-Length: 39\r\nRetry-After: 10\r\nConnection: close\r\n\r\n{\"error\":\"The device is being updated\"}";
 /// Long enough for a firmware upload.
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(240);
 /// A request is served only while there is a free block of this size. A failed allocation would restart the device.
@@ -95,16 +100,14 @@ async fn serve(app: Arc<App>) -> anyhow::Result<()> {
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 80))).await?;
     info!("HTTP server listening on port 80");
     let router = router(app.clone());
-    // Bounds buffers and sockets.
-    let connections = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new())
         .header_read_timeout(Duration::from_secs(10))
         .max_buf_size(8192)
         .keep_alive(false);
     loop {
-        let permit = connections.clone().acquire_owned().await?;
-        let stream = match listener.accept().await {
+        let permit = CONNECTIONS.acquire().await?;
+        let mut stream = match listener.accept().await {
             Ok((stream, _)) => stream,
             Err(e) => {
                 warn!("HTTP: accept failed: {e}");
@@ -112,13 +115,21 @@ async fn serve(app: Arc<App>) -> anyhow::Result<()> {
                 continue;
             }
         };
+        if app.updating.load(Relaxed) {
+            // The log needs little.
+            if wants_log(&app, &mut stream).await {
+                tokio::spawn(send_log(stream));
+            } else {
+                refuse(stream).await;
+            }
+            continue;
+        }
         if !memory_available().await {
             warn!("HTTP: too little memory, dropping a request");
             continue;
         }
         let (http, app, router) = (http.clone(), app.clone(), router.clone());
         tokio::spawn(async move {
-            let mut stream = stream;
             if wants_log(&app, &mut stream).await {
                 drop(permit);
                 // The reader is gone.
@@ -129,6 +140,22 @@ async fn serve(app: Arc<App>) -> anyhow::Result<()> {
             let _ = timeout(CONNECTION_TIMEOUT, connection).await;
         });
     }
+}
+
+/// Tells that an update runs. One request at a time and slowly, as many of them would leave the memory in pieces too small
+/// for the upload.
+async fn refuse(mut stream: TcpStream) {
+    const LIMIT: Duration = Duration::from_millis(500);
+    // Closing with the request unread would discard the reply.
+    let _ = timeout(LIMIT, stream.read(&mut [0; 512])).await;
+    let _ = timeout(LIMIT, stream.write_all(UPDATING)).await;
+    drop(stream);
+    sleep(Duration::from_millis(200)).await;
+}
+
+/// Whether at most one request is being served. The listener itself holds one permit.
+pub fn others_done() -> bool {
+    CONNECTIONS.available_permits() + 2 >= MAX_CONNECTIONS
 }
 
 /// Takes a valid request for the log from the connection. Any other is left there for the router, errors included.

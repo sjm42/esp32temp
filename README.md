@@ -146,8 +146,9 @@ different.
 Upload an image on the Maintenance page, or enter a URL to download it from. A damaged image, one for other firmware or an
 older version is refused. A new image that restarts before it has joined the network is rolled back.
 
-An image takes 1.88 of the 2.03 MB of a slot. RAM is the tighter limit: some 72 KB is free with MQTT over TLS. There is not
-enough for two TLS sessions, so MQTT over TLS pauses during an update.
+An image takes 1.89 of the 2.03 MB of a slot. RAM is the tighter limit: some 72 KB is free with MQTT over TLS. There is not
+enough for two TLS sessions, so MQTT over TLS pauses during an update. Everything but the log then gets only the
+answer that an update is running.
 
 Dependencies follow the latest releases, except `libc`, held at 0.2.191: 0.2.192 does not build with esp-idf-sys 0.39.0.
 After changing the ESP-IDF components in `Cargo.toml`, also delete `components_esp32*.lock` and touch
@@ -296,6 +297,7 @@ and so is the check byte.
 | `src/device/snooper.rs`       | Receive loop and its modes                                 |
 | `src/device/console.rs`       | Keys and settings over USB serial                          |
 | `src/device/logging.rs`       | Log lines with date and time, on USB and kept for the network |
+| `src/device/crash.rs`         | Keeps the reason for a crash over the restart, for the log |
 | `src/device/wifi.rs`          | Station, setup network, clock and mDNS                     |
 | `src/device/http.rs`          | Web pages and REST API                                     |
 | `src/device/mqtt.rs`          | MQTT sessions; `mqtt_client.rs` wraps ESP-IDF's client     |

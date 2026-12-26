@@ -3,6 +3,7 @@
 mod app;
 mod board;
 mod console;
+mod crash;
 mod edges;
 mod esphome;
 mod http;
@@ -27,6 +28,7 @@ use std::{
 use esp_idf_hal::{
     gpio::{Pin, PinDriver, Pull},
     peripherals::Peripherals,
+    reset::ResetReason,
     spi::{SPI2, SpiDeviceDriver, SpiDriver, SpiDriverConfig, config},
     task::thread::ThreadSpawnConfiguration,
     units::Hertz,
@@ -46,7 +48,15 @@ use self::{
 pub fn run() -> anyhow::Result<()> {
     let (keys, key_input) = mpsc::channel();
     let app = Arc::new(App::new(keys)?);
-    info!("esp32temp {} {}", env!("CARGO_PKG_VERSION"), app.hostname());
+    info!(
+        "esp32temp {} {}, started after {:?}",
+        env!("CARGO_PKG_VERSION"),
+        app.hostname(),
+        ResetReason::get()
+    );
+    if let Some(note) = crash::install() {
+        warn!("Before the restart: {note}");
+    }
 
     let peripherals = Peripherals::take()?;
     let mut board = Board::new(peripherals.pins);

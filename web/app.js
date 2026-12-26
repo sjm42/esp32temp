@@ -55,7 +55,7 @@ async function api(path, method = "GET", body) {
     method, headers, cache: "no-store", body: body === undefined ? undefined : JSON.stringify(body),
   });
   const reply = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(reply.error || `Request failed (${response.status})`);
+  if (!response.ok) throw Object.assign(new Error(reply.error || `Request failed (${response.status})`), { code: response.status });
   return reply;
 }
 
@@ -344,8 +344,9 @@ async function show(id, address = true) {
 async function refresh() {
   try {
     status = await api("status");
-  } catch {
-    status = null;
+  } catch (error) {
+    // During an update it answers nothing else.
+    status = error.code === 503 && status ? { ...status, updating: true } : null;
   }
   showStatus();
 }
@@ -396,8 +397,9 @@ async function tick() {
   if (!document.hidden) {
     await refresh();
     try {
-      if (status && active === "overview") await showSensors();
-      if (status && active === "listen") await showHeard();
+      const serving = status && !status.updating;
+      if (serving && active === "overview") await showSensors();
+      if (serving && active === "listen") await showHeard();
     } catch { /* the badge shows it */ }
   }
   setTimeout(tick, REFRESH_MS);

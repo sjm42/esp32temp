@@ -20,7 +20,7 @@ use esp32temp::update_allowed;
 use log::info;
 use tokio::sync::{mpsc, oneshot};
 
-use super::{app::App, spawn_once};
+use super::{app::App, http, spawn_once};
 
 /// First byte of every ESP image.
 const IMAGE_MAGIC: u8 = 0xE9;
@@ -109,7 +109,15 @@ fn start(
     let (done, result) = oneshot::channel();
     let task = app.clone();
     let spawned = spawn_once(c"update", stack, move || {
+        // Requests that came before this one still use memory. New ones are refused.
+        let started = Instant::now();
+        while !http::others_done() && started.elapsed() < Duration::from_secs(10) {
+            sleep(Duration::from_millis(20));
+        }
         let outcome = work().map_err(|e| format!("{e:#}"));
+        let unused = unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) };
+        let memory = unsafe { sys::esp_get_minimum_free_heap_size() };
+        info!("Update: {unused} of {stack} bytes of stack unused, at least {memory} bytes of memory free");
         match &outcome {
             Ok(version) => {
                 info!("Update: version {version} written");
