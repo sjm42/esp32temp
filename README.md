@@ -20,11 +20,11 @@ A 3D-printed case for the ESP32-C3 board and the radio is in [case](case): the [
 to print, and the [design](case/esp32temp_case_v9.mitcad) for Mitcad. The two parts snap together. Turn the
 lid over for printing, so that its flat outside is down.
 
-| <a href="case/closed.jpg"><img src="case/closed.jpg" width="400" alt="The closed case"></a> | <a href="case/open.jpg"><img src="case/open.jpg" width="400" alt="Base and lid from the inside"></a> |
-| :---: | :---: |
-| Closed, with the openings for USB and two sensor cables | Base and lid from the inside |
+| <a href="case/in-use.jpg"><img src="case/in-use.jpg" width="150" alt="The device in its case, with an antenna"></a> | <a href="case/closed.jpg"><img src="case/closed.jpg" width="300" alt="The closed case"></a> | <a href="case/open.jpg"><img src="case/open.jpg" width="300" alt="Base and lid from the inside"></a> |
+| :---: | :---: | :---: |
+| In use, with the board, radio and antenna | Closed, with the openings for USB and two sensor cables | Base and lid from the inside |
 
-These pictures are rendered from the STL files.
+The first picture is a photo, the others are rendered from the STL files.
 
 Wired and wireless sensors are both optional. Readings are available on a web page, over a REST API, by MQTT (plain or TLS 1.3) with Home Assistant
 discovery, and over the ESPHome native API.
