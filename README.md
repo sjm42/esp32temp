@@ -80,6 +80,7 @@ those of the neighbours included. To have only your own:
 1. Unlock the page with the admin token.
 2. Put the batteries into one sensor, and set its channel if it has a switch.
 3. Open Listen and find the sensor there. The latest transmission is at the top, and most sensors send about once a minute.
+   **Pause** keeps the list still.
 4. Press the button under it and give the sensor a name:
    - **Add this ID only** if the sensor has a permanent ID.
    - **Add whichever is on channel 1**, or **whichever of this type is on**, if its ID changes with the batteries.
@@ -92,9 +93,9 @@ Up to 24 can be named, and adding them needs no restart.
 
 <a href="docs/listen.png"><img src="docs/listen.png" width="600" alt="The Listen page with one sensor of each type"></a>
 
-One sensor of each wireless type, most of them in a freezer. `auriol-8B` has no buttons, as it has been added already. A few
-packets that are "Not accepted" are normal, as some arrive damaged. The one here is another form of the reading above it, and is
-no longer listed.
+One sensor of each wireless type, most of them in a freezer. `auriol-8B` has no buttons, as it has been added already;
+its name is shown there too since this picture was taken. A few packets that are "Not accepted" are normal, as some arrive
+damaged. The one here is another form of the reading above it, and is no longer listed.
 
 **To tell which sensor is which,** add them one at a time, before the next one has batteries. If they are all running already:
 

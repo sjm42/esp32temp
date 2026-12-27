@@ -24,6 +24,7 @@ const MAX_SENSORS: usize = 32;
 pub struct Heard {
     pub seq: u32,
     pub at_s: u64,
+    pub utc: Option<u64>,
     pub bits: Bits,
     /// Identical copies, and all copies received.
     pub repeats: usize,
@@ -102,6 +103,7 @@ impl Registry {
         self.heard.push_front(Heard {
             seq: self.seq,
             at_s: r.at_s,
+            utc: r.utc,
             bits: r.bits,
             repeats: r.repeats,
             copies: r.copies,
@@ -228,9 +230,11 @@ impl Registry {
         json_list(
             format!("{{\"seq\":{},\"heard\":[", self.seq),
             self.heard.iter().take_while(|h| h.seq > since).map(|h| {
+                let name = h.result.ok().and_then(|r| given_name(settings, r.sensor()));
                 json!({
                     "seq": h.seq,
                     "age_s": now_s.saturating_sub(h.at_s),
+                    "heard_at": h.utc.map(rfc3339),
                     "bits": h.bits.len,
                     "hex": h.bits.hex(),
                     "binary": h.bits.binary(),
@@ -239,7 +243,8 @@ impl Registry {
                     "rssi_dbm": h.dbm,
                     "reading": h.result.ok().map(reading_json),
                     "rejected": h.result.err().map(|e| e.to_string()),
-                    "listed": h.result.is_ok_and(|r| settings.sensors.iter().any(|s| s.id.covers(r.sensor()))),
+                    "listed": name.is_some(),
+                    "name": name,
                 })
             }),
         )
@@ -261,6 +266,14 @@ fn json_list(start: String, items: impl Iterator<Item = Value>) -> Vec<String> {
 
 pub fn sensors_json(list: &[Published]) -> Vec<String> {
     json_list("{\"sensors\":[".into(), list.iter().map(Published::json))
+}
+
+/// The name in the settings. That of the sensor itself comes before that of whichever is on its channel.
+fn given_name(settings: &Settings, id: SensorId) -> Option<&str> {
+    let mut sensors = settings.sensors.iter();
+    let own = sensors.clone().find(|s| s.id == id);
+    own.or_else(|| sensors.find(|s| s.id.covers(id)))
+        .map(|s| s.name.as_str())
 }
 
 fn default_name(id: SensorId) -> String {
@@ -569,7 +582,10 @@ pub(crate) mod tests {
         assert_eq!(all["heard"].as_array().unwrap().len(), MAX_HEARD);
         assert_eq!(all["heard"][0]["reading"]["temperature"], -11.6);
         assert_eq!(all["heard"][0]["listed"], true);
+        assert_eq!(all["heard"][0]["name"], s.sensors[0].name.as_str());
         assert_eq!(all["heard"][1]["rejected"], "only 2 matching repeats");
+        assert_eq!(all["heard"][1]["name"], Value::Null);
+        assert_eq!(all["heard"][0]["heard_at"], json!(reception(0x8B, 50).utc.map(rfc3339)));
         assert_eq!(parse(&r.heard_json(&s, 49, 60))["heard"].as_array().unwrap().len(), 2);
         assert_eq!(parse(&r.heard_json(&s, 99, 60)), json!({"seq": 51, "heard": []}));
         assert_eq!(

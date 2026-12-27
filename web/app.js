@@ -3,7 +3,7 @@
 const el = (id) => document.getElementById(id);
 const PATHS = { overview: "/", listen: "/listen", settings: "/settings", maintenance: "/maintenance" };
 const TOKEN_KEY = "esp32temp.token";
-const REFRESH_MS = 3000;
+const REFRESH_MS = 5000;
 
 let token = sessionStorage.getItem(TOKEN_KEY) ?? "";
 let active = tabAtAddress();
@@ -11,6 +11,10 @@ let status = null;
 /** The settings as last loaded, to send only what was changed. */
 let loaded = null;
 let noticeTimer;
+/** What the Listen page shows, newest first, and the rows it is shown in. */
+let heardItems = [];
+let heardRows = new Map();
+let paused = false;
 
 function tabAtAddress() {
   return Object.keys(PATHS).find((id) => PATHS[id] === location.pathname) ?? "overview";
@@ -57,6 +61,13 @@ async function api(path, method = "GET", body) {
   const reply = await response.json().catch(() => ({}));
   if (!response.ok) throw Object.assign(new Error(reply.error || `Request failed (${response.status})`), { code: response.status });
   return reply;
+}
+
+/** The time of day here, with the date if it was not today. Empty while the device does not know the time. */
+function clock(time) {
+  if (!time) return "";
+  const date = new Date(time);
+  return date.toDateString() === new Date().toDateString() ? date.toLocaleTimeString() : date.toLocaleString();
 }
 
 function lasting(seconds) {
@@ -138,7 +149,8 @@ function sensorCard(sensor) {
   card.append(make("dl", { className: "facts" }, ...facts([
     ["ID", sensor.id + (sensor.channel ? `, channel ${sensor.channel}` : "")],
     ["Pin", sensor.gpio == null ? null : `GPIO ${sensor.gpio}`],
-    [sensor.source === "wired" ? "Read" : "Heard", sensor.age_s == null ? null : `${lasting(sensor.age_s)} ago`],
+    [sensor.source === "wired" ? "Read" : "Heard", sensor.age_s == null ? null
+      : `${lasting(sensor.age_s)} ago${sensor.last_heard ? `, ${clock(sensor.last_heard)}` : ""}`],
     ["Battery", sensor.battery_low == null ? null : sensor.battery_low ? "Low" : "OK"],
     ["Signal", sensor.rssi_dbm == null ? null : `${sensor.rssi_dbm} dBm, ${sensor.repeats} of ${sensor.copies} copies good`],
   ])));
@@ -162,12 +174,13 @@ function heardRow(item) {
     ? `${degrees(reading.temperature)}, ${reading.humidity == null ? "" : `${reading.humidity} %, `}${reading.id}, channel ${reading.channel}`
       + (reading.battery_low ? ", battery low" : "") + (reading.button ? ", button" : "")
     : `Not accepted: ${item.rejected}`;
+  const name = item.name ? [make("b", { className: "name", textContent: item.name }), " "] : [];
   const row = make("article", { className: "panel heard" },
-    make("p", { className: reading ? "" : "rejected" }, make("b", { textContent: main })),
+    make("p", { className: reading ? "" : "rejected" }, ...name, make("b", { textContent: main })),
     make("p", { className: "hint detail" },
-      `${lasting(item.age_s)} ago · ${item.rssi_dbm} dBm · ${item.repeats} of ${item.copies} copies match · `,
+      item.heard_at ? `${clock(item.heard_at)} · ` : "", make("span", { className: "age" }), ` ago · ${item.rssi_dbm} dBm · ${item.repeats} of ${item.copies} copies match · `,
       make("code", { textContent: `${item.bits} bits 0x${item.hex}`, title: item.binary })));
-  if (reading && !item.listed && status?.admin) {
+  if (item.addable) {
     const buttons = make("div", { className: "add" });
     const add = (id, textContent) => {
       const button = make("button", { type: "button", textContent });
@@ -187,19 +200,65 @@ function heardRow(item) {
 }
 
 async function showHeard() {
+  if (paused) return;
   const { heard } = await api("heard");
+  // Paused while the answer was on its way.
+  if (paused) return;
+  heardItems = heard;
   el("heardEmpty").hidden = heard.length > 0;
   el("heardEmpty").textContent = status?.radio === "off" ? "The radio is off in Settings."
     : status?.radio === "not found" ? "The radio does not answer. Check its wiring."
       : "Listening. Nothing heard since the start.";
-  // The button belongs to the latest packet of a sensor only.
+  drawHeard();
+}
+
+/** Keeps the rows that are there already, so that a button does not vanish while it is pressed. */
+function drawHeard() {
   const seen = new Set();
-  for (const item of heard) {
-    if (!item.reading) continue;
-    if (seen.has(item.reading.id)) item.listed = true;
-    seen.add(item.reading.id);
+  const rows = new Map();
+  for (const item of heardItems) {
+    const { age_s, ...rest } = item;
+    const id = item.reading?.id;
+    // The buttons belong to the latest packet of a sensor only.
+    const addable = Boolean(id && !item.listed && !seen.has(id) && status?.admin);
+    seen.add(id);
+    const key = JSON.stringify([rest, addable]);
+    const row = heardRows.get(key) ?? heardRow({ ...rest, addable });
+    row.querySelector(".age").textContent = lasting(age_s);
+    rows.set(key, row);
   }
-  el("heard").replaceChildren(...heard.map(heardRow));
+  heardRows = rows;
+  const list = el("heard");
+  let next = list.firstChild;
+  for (const row of rows.values()) {
+    if (row === next) next = next.nextSibling;
+    else list.insertBefore(row, next);
+  }
+  while (next) {
+    const old = next;
+    next = next.nextSibling;
+    old.remove();
+  }
+}
+
+function setPaused(value) {
+  paused = value;
+  el("pause").textContent = paused ? "Resume" : "Pause";
+  el("pauseState").textContent = paused ? `Paused at ${new Date().toLocaleTimeString()}. The list stands still.` : "";
+}
+
+/** After a sensor was added. A paused list keeps its entries, and only learns the names. */
+async function showNames() {
+  if (!paused) return showHeard();
+  const { sensors } = await api("settings");
+  const { heard } = await api("heard");
+  const known = new Map(heard.filter((item) => item.reading).map((item) => [item.reading.id, item]));
+  for (const item of heardItems) {
+    const id = item.reading?.id;
+    const name = known.get(id)?.name ?? sensors.find((sensor) => sensor.id === id)?.name;
+    if (name) Object.assign(item, { name, listed: true });
+  }
+  drawHeard();
 }
 
 async function addHeard(id) {
@@ -208,7 +267,7 @@ async function addHeard(id) {
   const { sensors } = await api("settings");
   await api("settings", "PATCH", { sensors: [...sensors, { id, name }] });
   notify(`${name} is added` + (status.accept_any ? ". Any other sensor is still accepted too; see Settings." : "."));
-  await showHeard();
+  await showNames();
 }
 
 function sensorRow({ id = "", name = "" } = {}) {
@@ -330,6 +389,7 @@ function uploadFirmware() {
 
 async function show(id, address = true) {
   active = id;
+  setPaused(false);
   if (address && location.pathname !== PATHS[id]) history.pushState(null, "", PATHS[id]);
   for (const section of document.querySelectorAll("main > section")) section.hidden = section.id !== id;
   for (const link of document.querySelectorAll("[data-tab]")) {
@@ -363,6 +423,10 @@ function bind() {
     if (status?.admin) await show(tabAtAddress(), false);
   }));
   el("lock").addEventListener("click", handle(async () => { setToken(""); await refresh(); }));
+  el("pause").addEventListener("click", handle(async () => {
+    setPaused(!paused);
+    await showHeard();
+  }));
   el("addSensor").addEventListener("click", () => { el("sensorRows").append(sensorRow()); showTable(); });
   el("mqtt_topic").addEventListener("input", showTopic);
   el("mqtt_verify").addEventListener("change", showVerify);
