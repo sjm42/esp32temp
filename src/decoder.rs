@@ -17,7 +17,11 @@ pub const AURIOL_BITS: u32 = 37;
 pub const PROLOGUE_BITS: u32 = 36;
 /// The last bit has no meaning.
 pub const GTWT03_BITS: u32 = 41;
-/// The same coding and length. The check byte tells them apart.
+/// As many as a Rubicson.
+const NEXUS_BITS: u32 = 36;
+/// Those of a Nexus and 16 zeros.
+const TWIN_BITS: u32 = 52;
+/// The same coding and length as a GT-WT-03. The check byte tells them apart.
 pub const BRESSER_BITS: u32 = 41;
 pub const MIN_REPEATS: usize = 3;
 
@@ -607,6 +611,26 @@ impl Reading {
             model: Model::Nexus,
             humidity: (last > 0).then_some(last),
             ..self
+        })
+    }
+
+    /// What a Bresser sends a second before its own packet: the same reading as a Nexus, usually with 16 zeros after it.
+    pub fn bresser_twin(bits: Bits) -> Option<Self> {
+        let value = match bits.len {
+            NEXUS_BITS => bits.value,
+            TWIN_BITS if bits.value & 0xFFFF == 0 => bits.value >> 16,
+            _ => return None,
+        };
+        let field = |shift: u32, width: u32| (value >> shift & ((1 << width) - 1)) as u16;
+        (bits.coding == Coding::ShortGaps && field(8, 4) == 0xF).then_some(Self {
+            model: Model::Bresser,
+            id: field(28, 8),
+            battery_ok: field(27, 1) == 1,
+            button: field(26, 1) == 1,
+            channel: field(24, 2) as u8 + 1,
+            temp_x10: (field(12, 12) << 4) as i16 >> 4,
+            humidity: None,
+            trailing: None,
         })
     }
 

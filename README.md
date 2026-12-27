@@ -93,8 +93,8 @@ Up to 24 can be named, and adding them needs no restart.
 <a href="docs/listen.png"><img src="docs/listen.png" width="600" alt="The Listen page with one sensor of each type"></a>
 
 One sensor of each wireless type, most of them in a freezer. `auriol-8B` has no buttons, as it has been added already. A few
-packets that are "Not accepted" are normal: some arrive damaged, and the Clas Ohlson 36-6720 (`bresser-1-47`) sends each reading
-in a second form that is not needed.
+packets that are "Not accepted" are normal, as some arrive damaged. The one here is another form of the reading above it, and is
+no longer listed.
 
 **To tell which sensor is which,** add them one at a time, before the next one has batteries. If they are all running already:
 
@@ -286,8 +286,9 @@ Sent by the Clas Ohlson 36-6720, and originally by the Bresser 3CH. The pulses a
 | 1    | None               | 0                                                        |
 
 The Clas Ohlson 36-6720 sends each reading twice: first some 10 packets of the [Nexus protocol](#nexus-protocol), and 0.9 s
-later some 24 of this one, with the same ID. Only these are used, as they have a check byte. Before the first of them has been
-received, the sensor can show up as a Nexus for a second.
+later some 24 of this one, with the same ID, temperature and humidity byte in all of 262 cases. The first ones usually have 16
+zeros after their 36 bits. Only the others are used, as they have a check byte, and Listen leaves out the first ones when the
+others arrive within 3 s. Before that, a new sensor can show up as a Nexus for a second.
 
 What is "known" is from the description in [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/bresser_3ch.c).
 

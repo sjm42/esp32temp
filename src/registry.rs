@@ -14,6 +14,8 @@ use crate::{
 /// For radio sensors. They send every 57 to 79 s, so this is some eight missed transmissions.
 pub const OFFLINE_AFTER_S: u64 = 600;
 const MAX_HEARD: usize = 40;
+/// At most 1.4 s were seen between the two forms of a Bresser's reading.
+const TWIN_WITHIN_S: u64 = 3;
 /// Of each kind, so that a busy radio band cannot push out the wired ones.
 const MAX_SENSORS: usize = 32;
 
@@ -85,7 +87,16 @@ pub struct Registry {
 impl Registry {
     /// A transmission received by radio.
     pub fn record(&mut self, r: Reception) -> Result<Reading, Reject> {
-        let result = Reading::accept(r.bits, r.repeats).and_then(|reading| self.nexus_or_other(reading, &r));
+        let result = if Reading::bresser_twin(r.bits).is_some_and(|twin| self.known(twin.sensor(), r.at_s)) {
+            Err(Reject::Twin)
+        } else {
+            Reading::accept(r.bits, r.repeats).and_then(|reading| self.nexus_or_rubicson(reading, &r))
+        };
+        if let Ok(reading) = result
+            && reading.model == Model::Bresser
+        {
+            self.forget_twin(reading, r.at_s);
+        }
         self.seq += 1;
         self.heard.truncate(MAX_HEARD - 1);
         self.heard.push_front(Heard {
@@ -98,12 +109,6 @@ impl Registry {
             result,
         });
         let reading = result?;
-        if reading.model == Model::Bresser {
-            // Its first packet was taken for a Nexus, a second ago.
-            let model = Model::Nexus;
-            let twin = Reading { model, ..reading }.sensor();
-            self.radio.retain(|s| s.id != twin);
-        }
         let link = Link::Radio {
             dbm: r.dbm,
             repeats: r.repeats,
@@ -113,23 +118,40 @@ impl Registry {
         Ok(reading)
     }
 
-    /// A packet of a Nexus can also be from a Rubicson, which differs only in the last byte, or from a Bresser, which sends one
-    /// along with its own. A sensor heard lately tells which one it is.
-    fn nexus_or_other(&self, reading: Reading, r: &Reception) -> Result<Reading, Reject> {
-        let known = |id| {
-            let mut sensors = self.radio.iter();
-            sensors.any(|s| s.id == id && r.at_s.saturating_sub(s.at_s) <= OFFLINE_AFTER_S)
+    fn known(&self, id: SensorId, now_s: u64) -> bool {
+        let mut sensors = self.radio.iter();
+        sensors.any(|s| s.id == id && now_s.saturating_sub(s.at_s) <= OFFLINE_AFTER_S)
+    }
+
+    /// Drops the other form of a Bresser's reading, heard just before it. A sensor heard for the first time was taken for a Nexus
+    /// or a Rubicson then.
+    fn forget_twin(&mut self, reading: Reading, now_s: u64) {
+        let is_twin = |h: &Heard| {
+            now_s.saturating_sub(h.at_s) <= TWIN_WITHIN_S
+                && Reading::bresser_twin(h.bits)
+                    .is_some_and(|t| t.sensor() == reading.sensor() && t.temp_x10.abs_diff(reading.temp_x10) <= 1)
         };
+        if let Some(i) = self.heard.iter().position(is_twin)
+            && let Some(twin) = self.heard.remove(i)
+            && let Ok(mistaken) = twin.result
+        {
+            self.radio.retain(|s| s.id != mistaken.sensor() || s.count > 1);
+        }
+    }
+
+    /// These two differ only in the last byte, which can fit both by chance. A sensor heard lately tells which one it is.
+    fn nexus_or_rubicson(&self, reading: Reading, r: &Reception) -> Result<Reading, Reject> {
+        let known = |id| self.known(id, r.at_s);
         if let Some(nexus) = reading.as_nexus(r.bits)
             && known(nexus.sensor())
         {
             return Ok(nexus);
         }
-        let other = |model| Reading { model, ..reading }.sensor();
-        if reading.model == Model::Nexus && known(other(Model::Bresser)) {
-            return Err(Reject::Twin);
-        }
-        if reading.model == Model::Nexus && known(other(Model::Rubicson)) && !known(reading.sensor()) {
+        let rubicson = Reading {
+            model: Model::Rubicson,
+            ..reading
+        };
+        if reading.model == Model::Nexus && known(rubicson.sensor()) && !known(reading.sensor()) {
             return Err(Reject::Checksum);
         }
         Ok(reading)
@@ -599,28 +621,56 @@ pub(crate) mod tests {
         assert_eq!(id(registry.record(nexus(101, 0))), Err(Reject::Checksum));
     }
 
+    /// Received from a Clas Ohlson 36-6720 at 24.0 and 24.5 C.
     #[test]
     fn a_bresser_is_one_sensor() {
-        let first = |at_s| Reception {
+        let gaps = |value, len, at_s| Reception {
             bits: Bits {
-                value: 0xB_580F_0F0E,
-                len: 36,
+                value,
+                len,
                 ..Bits::default()
             },
             ..reception(0, at_s)
         };
-        let second = |at_s| Reception {
+        let own = |value, at_s| Reception {
             bits: Bits {
-                value: 0x16A_2CE8_1C9A,
+                value,
                 len: 41,
                 coding: Coding::Pulses,
             },
             ..reception(0, at_s)
         };
         let mut registry = Registry::default();
-        assert!(registry.record(first(0)).is_ok_and(|r| r.model == Model::Nexus));
-        assert!(registry.record(second(1)).is_ok_and(|r| r.model == Model::Bresser));
-        assert_eq!(registry.record(first(60)), Err(Reject::Twin));
-        assert_eq!(registry.radio.len(), 1);
+        assert!(
+            registry
+                .record(gaps(0xB_580F_0F0E, 36, 0))
+                .is_ok_and(|r| r.model == Model::Nexus)
+        );
+        assert!(
+            registry
+                .record(own(0x16A_2CE8_1C9A, 1))
+                .is_ok_and(|r| r.model == Model::Bresser)
+        );
+        assert_eq!((registry.radio.len(), registry.heard.len()), (1, 1));
+
+        assert_eq!(registry.record(gaps(0xB_580F_5F0E_0000, 52, 60)), Err(Reject::Twin));
+        assert_eq!(registry.heard.len(), 2, "its own packet has not arrived yet");
+        registry.record(own(0x16A_2CFA_1CAC, 61)).unwrap();
+        assert_eq!((registry.radio.len(), registry.heard.len()), (1, 2));
+
+        // Its own packet is missed, or has another temperature: the first one stays.
+        assert_eq!(registry.record(gaps(0xB_580F_0F0E_0000, 52, 120)), Err(Reject::Twin));
+        registry.record(own(0x16A_2CFA_1CAC, 121)).unwrap();
+        assert_eq!(registry.heard.len(), 4);
+
+        // One with another ID, and one that is not a Nexus and zeros.
+        assert_eq!(
+            registry.record(gaps(0x4_780F_7F0D_0000, 52, 122)),
+            Err(Reject::Length(52))
+        );
+        assert_eq!(
+            registry.record(gaps(0xB_580F_5F0E_0001, 52, 122)),
+            Err(Reject::Length(52))
+        );
     }
 }
