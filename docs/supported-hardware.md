@@ -29,8 +29,8 @@ its batteries are replaced:
 | Biltema 84-0807          | 1-2-3          | Stays the same            | `gtwt03-1-59`   | Any      |
 | Clas Ohlson 36-6720      | None           | Stays the same            | `bresser-1-47`  | Any      |
 | Biltema 84-0820, 84-0871 | 1-2-3          | Often changes             | `prologue-1-XX` | 3 in all |
-| Horisont 193006 (Rusta)  | 1-2-3          | Changes                   | `emax-1-XX`     | 3        |
 | Clas Ohlson 36-9236      | 1-2-3          | Changes                   | `nexus-1-XX`    | 3        |
+| Horisont 193006 (Rusta)  | 1-2-3          | Changes                   | `emax-1-XX`     | 3        |
 
 With a permanent ID, list each sensor by its own. The others are told apart by their channel: `XX` stands for whichever one is
 on it, so give each its own. The channels are shared by all sensors of the same protocol, but not with those of another. A
@@ -54,12 +54,12 @@ temperatures followed each other, and none reported a low battery.
 | Device                  | Lowest   | Against the Auriol | Humidity                |
 |-------------------------|----------|--------------------|-------------------------|
 | Auriol 4-LD5210         | -19.3 °C |                    | 33 %                    |
-| Clas Ohlson 36-6720     | -20.7 °C | 0.6 °C lower       | Not measured            |
-| Horisont 193006 (Rusta) | -21.2 °C | 1.7 °C lower       | 19 %                    |
 | Biltema 84-0807         | -21.4 °C | 2.0 °C lower       | 40 %                    |
-| Horisont 193002 (Rusta) | -21.7 °C | 2.4 °C lower       | Not measured            |
-| Clas Ohlson 36-9236     | -21.6 °C | 2.7 °C lower       | 42 %                    |
 | Biltema 84-0820         | -22.9 °C | 3.4 °C lower       | None below about -20 °C |
+| Clas Ohlson 36-6720     | -20.7 °C | 0.6 °C lower       | Not measured            |
+| Clas Ohlson 36-9236     | -21.6 °C | 2.7 °C lower       | 42 %                    |
+| Horisont 193002 (Rusta) | -21.7 °C | 2.4 °C lower       | Not measured            |
+| Horisont 193006 (Rusta) | -21.2 °C | 1.7 °C lower       | 19 %                    |
 
 The differences are averages, and were steady. They do not tell which one is right: the sensors were not all in the same spot,
 and none of them was compared with an accurate thermometer.
@@ -236,7 +236,7 @@ Sold by Rusta as **"Horisont Basic-3, sisä- ja ulkolämpömittari / Inomhus- oc
 thermometer), item number 193002, model EM3349, made by Horisont Enterprises Ltd Oy. A set of a round display with a clock and
 an outdoor sensor without a display.
 
-The sensor looks the same as that of the [MTX Basic 86-01355](#mtx-basic-86-01355-motonet) and the [Bright 021295](#bright-021295-jula), and
+The sensor looks the same as that of the [Bright 021295](#bright-021295-jula) and the [MTX Basic 86-01355](#mtx-basic-86-01355-motonet), and
 sends the same: the [Rubicson protocol](../README.md#rubicson-protocol). List it as `rubicson-XX` to accept it whatever its ID
 is after a battery change.
 
@@ -332,8 +332,8 @@ A set of a display (Art. No. 7350) and an outdoor sensor without a display (Art.
 uses the [Rubicson protocol](../README.md#rubicson-protocol), so its ID is written like `rubicson-FB`.
 List it as `rubicson-XX` to accept it whatever its ID is after a battery change.
 
-The display looks the same as those of the [MTX Basic 86-01355](#mtx-basic-86-01355-motonet) and the
-[Bright 021295](#bright-021295-jula), but the sensor is another one, in another case.
+The display looks the same as those of the [Bright 021295](#bright-021295-jula) and the
+[MTX Basic 86-01355](#mtx-basic-86-01355-motonet), but the sensor is another one, in another case.
 
 | Observed with one sensor |                                                          |
 |--------------------------|----------------------------------------------------------|

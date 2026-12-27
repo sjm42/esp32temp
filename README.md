@@ -4,14 +4,14 @@ Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
 
 - **DS18B20** 1-Wire sensors on any free pin
 - **Auriol 4-LD5210** temperature and humidity sensors, received with a CC1101 433 MHz radio
-- **Rubicson** compatible temperature sensors, such as Suomen Lämpömittari 7351, MTX Basic 86-01355 (Motonet),
-  Bright 021295 (Jula) and Horisont 193002 (Rusta), with the same radio
-- **Prologue** compatible temperature and humidity sensors, such as Biltema 84-0820 and 84-0871, with the same radio
-- **Globaltronics GT-WT-03** compatible temperature and humidity sensors, such as Biltema 84-0807, with the same radio
-- **Nexus** compatible temperature and humidity sensors, such as Clas Ohlson 36-9236, with the same radio
 - **Bresser 3CH** compatible temperature sensors, such as Clas Ohlson 36-6720, with the same radio
 - **Emax** compatible temperature and humidity sensors, such as Horisont 193006 (Rusta), with the same radio although they
   use FSK
+- **Globaltronics GT-WT-03** compatible temperature and humidity sensors, such as Biltema 84-0807, with the same radio
+- **Nexus** compatible temperature and humidity sensors, such as Clas Ohlson 36-9236, with the same radio
+- **Prologue** compatible temperature and humidity sensors, such as Biltema 84-0820 and 84-0871, with the same radio
+- **Rubicson** compatible temperature sensors, such as Bright 021295 (Jula), Horisont 193002 (Rusta),
+  MTX Basic 86-01355 (Motonet) and Suomen Lämpömittari 7351, with the same radio
 
 The devices, with pictures, are in [Supported hardware](docs/supported-hardware.md), and so is
 [which ones to choose](docs/supported-hardware.md#using-several-sensors) if you want several.
@@ -97,11 +97,11 @@ therefore include the channel, as in `prologue-1-96`. **`prologue-1-XX` stands f
 it keeps its name, topics and history when the ID changes. Give each of your sensors its own channel. A neighbour's sensor on
 the same channel would be mixed up with yours.
 
-The IDs of GT-WT-03 and Bresser sensors are written the same way, as `gtwt03-1-59` and `bresser-1-47`, or `gtwt03-1-XX` and
-`bresser-1-XX`. They stay the same when the batteries are replaced, but with only 256 different ones a neighbour's sensor can
+The IDs of Bresser and GT-WT-03 sensors are written the same way, as `bresser-1-47` and `gtwt03-1-59`, or `bresser-1-XX` and
+`gtwt03-1-XX`. They stay the same when the batteries are replaced, but with only 256 different ones a neighbour's sensor can
 have the same.
 
-Those of Nexus and Emax sensors are written as `nexus-1-2C` and `emax-1-47B`, or `nexus-1-XX` and `emax-1-XX`, and change
+Those of Emax and Nexus sensors are written as `emax-1-47B` and `nexus-1-2C`, or `emax-1-XX` and `nexus-1-XX`, and change
 when the batteries are replaced.
 
 Rubicson sensors also choose another ID at every start, but have no channel switch. **`rubicson-XX` stands for the latest one
@@ -223,84 +223,6 @@ The interval depends on the channel: 57 s on 1, 67 s on 2 and 79 s on 3.
 A reading is accepted if at least 3 packets of a burst are identical, the constant is 1111 and the humidity is at most
 100 %.
 
-## Rubicson protocol
-
-Sent by the Suomen Lämpömittari 7351 and the sensors of the MTX 86-01355, the Bright 021295 and the Horisont 193002, which
-is the same as those two. Pulses, gaps and the first 28 bits are those of the Auriol, but the packet has 36 bits instead of
-37, and its last 8 are a check byte instead of the humidity: a CRC-8 with polynomial 0x31 and start value 0x6C, over the 28
-bits before it and four zero bits. The sensor's ID is written as `rubicson-FB`. It can be another one after every start.
-
-The MTX and the Bright send only 6 copies, the 7351 sends 12. All have one more gap before the one that ends each of them. That
-of the 7351 is too short for a bit, about 0.45 ms. That of the others is 1.5 ms, or 1.8 ms with weak batteries, and looks like
-a 37th bit that is 1. It is dropped if the check byte before it is right. The last bit of an Auriol is 0. The battery bit is 1
-with new batteries. With 2.30 V, that of the MTX and the Bright is 0 from the first transmission on.
-
-Apart from that, the number of bits tells the two protocols apart, and a wrong check byte rejects the packet. Packets of other
-lengths are printed as rejected.
-
-## Nexus protocol
-
-Sent by the Clas Ohlson 36-9236. Everything is as in the [Rubicson protocol](#rubicson-protocol), 36 bits too, except that the
-last 8 are the humidity. Some 10 copies arrive. The sensor's ID is written with its channel, as `nexus-1-2C`.
-
-A packet is taken for a Rubicson if its last 8 bits are the right check byte for that, and otherwise for a Nexus if they are at
-most 100. Both can be wrong: the humidity of a Nexus is that check byte once in 256 times by chance, and a damaged Rubicson can
-look like a Nexus. So if only one of the two has been heard with this ID in the last 10 minutes, it is that one. In addition,
-3 identical copies are needed.
-
-A packet with the ID and channel of a [Bresser](#bresser-protocol) heard in the last 10 minutes is left out, as those send both.
-
-A humidity of 0 is taken for a sensor that does not measure it. That, and the whole protocol, is described in
-[rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/nexus.c).
-
-## Prologue protocol
-
-Sent by the Biltema 84-0820 and 84-0871. The gaps are about twice as long as those of the Auriol: 1.9 ms is 0, 3.85 ms is 1, and 8.65 ms
-ends the packet. The receiver tries both kinds on everything it hears. Each transmission has 7 copies of a packet. There is no
-check byte, so a packet is accepted if at least 3 copies are identical, the type is right and the humidity is possible.
-
-| Bits | Field             | Observed with a Biltema 84-0820                          |
-|------|-------------------|----------------------------------------------------------|
-| 4    | Type              | 9. Other sensors are known to send 5                     |
-| 8    | ID                | Often another one after a start: 11 different ones in some 15 starts |
-| 1    | Battery low       | 0 with 3.15 V and 3.19 V, 1 with 2.30 V. Always 0 in the first packet after a start |
-| 1    | Transmit button   | 1 when TX was pressed                                    |
-| 2    | Channel - 1       | Matches all three switch positions                       |
-| 12   | Temperature x 10  | Two's complement                                         |
-| 8    | Humidity in %     | 34 to 99. 0xCC below about -20 C, which is reported as none. Known to be the same from sensors that do not measure it |
-| 1    | Unknown           | 1. Not sent by all sensors                               |
-
-What is "known" is from the description in [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/prologue.c).
-It has the battery bit the other way round: 1 for a good battery.
-
-## GT-WT-03 protocol
-
-Sent by the Biltema 84-0807, and originally by the Globaltronics GT-WT-03. Here the pulses carry the bits: a pulse of 250 us
-and a gap of 600 us is 0, 530 us and 320 us is 1. Four pulses and gaps of 850 us start each packet. The next packet follows at
-once, and some 21 copies arrive.
-
-The noise filter for the other sensors removes such short pulses, so everything received goes through a second, faster filter
-with a decoder of its own. Raw mode shows only what the slower filter lets through; use unfiltered mode for these sensors.
-
-| Bits | Field             | Observed with a Biltema 84-0807                          |
-|------|-------------------|----------------------------------------------------------|
-| 8    | ID                | 0x59 and 0x1F from two sensors. Stays the same without batteries and on another channel |
-| 8    | Humidity in %     | Matches the display. Known to be 10 when it shows LL and 110 when it shows HH, which is reported as 100 % |
-| 1    | Battery low       | 0 with new batteries, 1 with 2.30 V                      |
-| 1    | Transmit button   | 1 when TX was pressed                                    |
-| 2    | Channel - 1       | Matches all three switch positions                       |
-| 12   | Temperature x 10  | Matches the display. Two's complement, in Celsius even when the display shows Fahrenheit |
-| 8    | Check byte        | See below                                                |
-| 1    | None              | 0                                                        |
-
-The check byte starts as 0x2D. Each bit that is 1 in the first four bytes changes it (XOR) by the value for its place in the
-byte, from the highest: 0x00, 0x80, 0x40, 0x20, 0x10, 0x88, 0xC4, 0x62. The highest bit of a byte is thus not checked: one bit
-of the ID, one of the humidity, the battery bit, and the bit worth 12.8 degrees of the temperature. That is why this protocol
-needs 3 identical copies too.
-
-What is "known" is from the description in [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/gt_wt_03.c),
-and so is the check byte.
-
 ## Bresser protocol
 
 Sent by the Clas Ohlson 36-6720, and originally by the Bresser 3CH. The pulses are nearly those of the
@@ -354,6 +276,84 @@ Each copy has alternating bits, the bytes CA CA 54, and these 32 bytes:
 The constant bits make one copy enough. The protocol is described in
 [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/emax.c), which knows the check byte and the temperature in
 Celsius with type 11 only. Sensors that send Fahrenheit do not subtract 0x9A, and are rejected here.
+
+## GT-WT-03 protocol
+
+Sent by the Biltema 84-0807, and originally by the Globaltronics GT-WT-03. Here the pulses carry the bits: a pulse of 250 us
+and a gap of 600 us is 0, 530 us and 320 us is 1. Four pulses and gaps of 850 us start each packet. The next packet follows at
+once, and some 21 copies arrive.
+
+The noise filter for the other sensors removes such short pulses, so everything received goes through a second, faster filter
+with a decoder of its own. Raw mode shows only what the slower filter lets through; use unfiltered mode for these sensors.
+
+| Bits | Field             | Observed with a Biltema 84-0807                          |
+|------|-------------------|----------------------------------------------------------|
+| 8    | ID                | 0x59 and 0x1F from two sensors. Stays the same without batteries and on another channel |
+| 8    | Humidity in %     | Matches the display. Known to be 10 when it shows LL and 110 when it shows HH, which is reported as 100 % |
+| 1    | Battery low       | 0 with new batteries, 1 with 2.30 V                      |
+| 1    | Transmit button   | 1 when TX was pressed                                    |
+| 2    | Channel - 1       | Matches all three switch positions                       |
+| 12   | Temperature x 10  | Matches the display. Two's complement, in Celsius even when the display shows Fahrenheit |
+| 8    | Check byte        | See below                                                |
+| 1    | None              | 0                                                        |
+
+The check byte starts as 0x2D. Each bit that is 1 in the first four bytes changes it (XOR) by the value for its place in the
+byte, from the highest: 0x00, 0x80, 0x40, 0x20, 0x10, 0x88, 0xC4, 0x62. The highest bit of a byte is thus not checked: one bit
+of the ID, one of the humidity, the battery bit, and the bit worth 12.8 degrees of the temperature. That is why this protocol
+needs 3 identical copies too.
+
+What is "known" is from the description in [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/gt_wt_03.c),
+and so is the check byte.
+
+## Nexus protocol
+
+Sent by the Clas Ohlson 36-9236. Everything is as in the [Rubicson protocol](#rubicson-protocol), 36 bits too, except that the
+last 8 are the humidity. Some 10 copies arrive. The sensor's ID is written with its channel, as `nexus-1-2C`.
+
+A packet is taken for a Rubicson if its last 8 bits are the right check byte for that, and otherwise for a Nexus if they are at
+most 100. Both can be wrong: the humidity of a Nexus is that check byte once in 256 times by chance, and a damaged Rubicson can
+look like a Nexus. So if only one of the two has been heard with this ID in the last 10 minutes, it is that one. In addition,
+3 identical copies are needed.
+
+A packet with the ID and channel of a [Bresser](#bresser-protocol) heard in the last 10 minutes is left out, as those send both.
+
+A humidity of 0 is taken for a sensor that does not measure it. That, and the whole protocol, is described in
+[rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/nexus.c).
+
+## Prologue protocol
+
+Sent by the Biltema 84-0820 and 84-0871. The gaps are about twice as long as those of the Auriol: 1.9 ms is 0, 3.85 ms is 1, and 8.65 ms
+ends the packet. The receiver tries both kinds on everything it hears. Each transmission has 7 copies of a packet. There is no
+check byte, so a packet is accepted if at least 3 copies are identical, the type is right and the humidity is possible.
+
+| Bits | Field             | Observed with a Biltema 84-0820                          |
+|------|-------------------|----------------------------------------------------------|
+| 4    | Type              | 9. Other sensors are known to send 5                     |
+| 8    | ID                | Often another one after a start: 11 different ones in some 15 starts |
+| 1    | Battery low       | 0 with 3.15 V and 3.19 V, 1 with 2.30 V. Always 0 in the first packet after a start |
+| 1    | Transmit button   | 1 when TX was pressed                                    |
+| 2    | Channel - 1       | Matches all three switch positions                       |
+| 12   | Temperature x 10  | Two's complement                                         |
+| 8    | Humidity in %     | 34 to 99. 0xCC below about -20 C, which is reported as none. Known to be the same from sensors that do not measure it |
+| 1    | Unknown           | 1. Not sent by all sensors                               |
+
+What is "known" is from the description in [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/prologue.c).
+It has the battery bit the other way round: 1 for a good battery.
+
+## Rubicson protocol
+
+Sent by the sensors of the Bright 021295, the Horisont 193002 and the MTX 86-01355, which are the same, and by the Suomen
+Lämpömittari 7351. Pulses, gaps and the first 28 bits are those of the Auriol, but the packet has 36 bits instead of
+37, and its last 8 are a check byte instead of the humidity: a CRC-8 with polynomial 0x31 and start value 0x6C, over the 28
+bits before it and four zero bits. The sensor's ID is written as `rubicson-FB`. It can be another one after every start.
+
+The first three send only 6 copies, the 7351 sends 12. All have one more gap before the one that ends each of them. That
+of the 7351 is too short for a bit, about 0.45 ms. That of the others is 1.5 ms, or 1.8 ms with weak batteries, and looks like
+a 37th bit that is 1. It is dropped if the check byte before it is right. The last bit of an Auriol is 0. The battery bit is 1
+with new batteries. With 2.30 V, that of the first three is 0 from the first transmission on.
+
+Apart from that, the number of bits tells the two protocols apart, and a wrong check byte rejects the packet. Packets of other
+lengths are printed as rejected.
 
 ## Code
 
