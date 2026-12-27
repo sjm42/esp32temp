@@ -1,6 +1,50 @@
 # esp32temp
 
-Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
+Firmware for an ESP32-C3 that reads wired and cheap wireless temperature sensors, and passes them on to Home Assistant and
+others. It builds for the ESP32 too, but has not been tested on one yet.
+
+<a href="docs/overview.png"><img src="docs/overview.png" width="600" alt="The Overview page with a freezer and a fridge"></a>
+
+## Features
+
+**Sensors**
+
+- Wired DS18B20 sensors on any free pin, found by themselves
+- Wireless 433 MHz temperature and humidity sensors of [seven protocols](#supported-sensors), all received at the same time with
+  one CC1101 radio
+- Either kind works without the other
+- Temperature, and what else the sensor sends: humidity, battery state, channel. Signal strength and time last heard are added
+- Up to 24 named sensors. Their [names and history](#ids) can outlast a battery change, also with sensors that change their ID
+- Your own sensors only, or every one that is heard
+
+**Connections**
+
+- [MQTT](#mqtt), plain or over TLS 1.2 and 1.3, with public, private or self-signed certificates
+- Home Assistant discovery over MQTT: sensors appear by themselves
+- [ESPHome](#esphome) native API: the ESPHome integration of Home Assistant works without a broker
+- [REST API](#rest-api) in JSON, for readings, settings and updates
+
+**Web page**
+
+- Overview of all sensors, for computers and phones
+- Listen: everything the radio hears, live. A button there [adds a sensor](#adding-sensors)
+- All settings, protected by an admin token. Nothing has to be compiled in
+
+**Operation**
+
+- [First use](#first-use) without cables: the device opens a Wi-Fi network of its own for the settings
+- Wi-Fi with WPA2 or WPA2 Enterprise, DHCP or a fixed address, and a `.local` name (mDNS)
+- [Firmware updates](#build-flash-test) over the network, uploaded or downloaded by HTTP or HTTPS. A version that does not start
+  is rolled back
+- [Log](#log) over the network or USB, with the reason of the last crash
+- Joins the Wi-Fi again by itself when the connection is lost
+- A button for the setup network and for erasing the settings, and an LED that flashes for each reading
+- [Radio modes](#radio-modes) for studying unknown sensors: raw pulses, FSK and a frequency scan
+- A 3D-printed [case](#case)
+
+Version 3 joins two projects: esp32temp 2 for the wired sensors, and esp32auriol for the radio and everything else.
+
+## Supported sensors
 
 - **DS18B20** 1-Wire sensors on any free pin
 - **Auriol 4-LD5210** temperature and humidity sensors, received with a CC1101 433 MHz radio
@@ -17,6 +61,8 @@ The devices, with pictures, are in [Supported hardware](docs/supported-hardware.
 [which ones to choose](docs/supported-hardware.md#using-several-sensors) if you want several, and
 [prices with links to shops](docs/supported-hardware.md#prices-and-shops).
 
+## Case
+
 A 3D-printed case for the ESP32-C3 board and the radio is in [case](case): the [base](case/Base.stl) and the [lid](case/Lid.stl)
 to print, and the [design](case/esp32temp_case_v9.mitcad) for Mitcad. The two parts snap together. Turn the
 lid over for printing, so that its flat outside is down.
@@ -26,13 +72,6 @@ lid over for printing, so that its flat outside is down.
 | In use, with the board, radio and antenna | Closed, with the openings for USB and two sensor cables | Base and lid from the inside |
 
 The first picture is a photo, the others are rendered from the STL files.
-
-Wired and wireless sensors are both optional. Readings are available on a web page, over a REST API, by MQTT (plain or TLS 1.3)
-with Home Assistant discovery, and over the ESPHome native API.
-
-<a href="docs/overview.png"><img src="docs/overview.png" width="600" alt="The Overview page with a freezer and a fridge"></a>
-
-Version 3 joins two projects: esp32temp 2 for the wired sensors, and esp32auriol for the radio and everything else.
 
 ## Hardware
 
