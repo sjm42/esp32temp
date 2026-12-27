@@ -34,7 +34,7 @@ pub fn run(app: &App) -> anyhow::Result<()> {
             backoff = 1;
         }
         let settings = app.with_settings(|s| s.mqtt.clone());
-        if !settings.enabled || app.setup.load(Relaxed) || app.address().is_none() || paused(app, &settings) {
+        if !settings.enabled || app.setup.load(Relaxed) || app.address().is_none() || paused(app) {
             continue;
         }
         if settings.tls() && settings.verify && utc().is_none() {
@@ -62,9 +62,9 @@ pub fn run(app: &App) -> anyhow::Result<()> {
     }
 }
 
-/// There is not enough memory for two TLS sessions, and an update may need one.
-fn paused(app: &App, m: &Mqtt) -> bool {
-    m.tls() && app.updating.load(Relaxed)
+/// An update over HTTPS needs the memory that this client takes, most of all for one with TLS.
+fn paused(app: &App) -> bool {
+    app.updating.load(Relaxed)
 }
 
 /// One connection, until it ends. Returns why.
@@ -121,7 +121,7 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<SensorId>) -> anyhow::R
         if app.address().is_none() {
             return Ok("Wi-Fi is down");
         }
-        if paused(app, m) {
+        if paused(app) {
             return Ok("paused for an update");
         }
         if app.mqtt_changed.load(Relaxed) {

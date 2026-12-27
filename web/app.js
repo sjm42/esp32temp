@@ -439,7 +439,9 @@ function bind() {
     el("download").disabled = true;
     notify("Downloading. This takes a minute.", 200);
     try {
-      const { version } = await api("firmware/url", "POST", { url: el("firmwareUrl").value.trim() });
+      const { version } = await api("firmware/url", "POST", {
+        url: el("firmwareUrl").value.trim(), verify: el("firmwareVerify").checked,
+      });
       notify(`Version ${version} is installed. The device is restarting.`);
     } finally {
       el("download").disabled = false;

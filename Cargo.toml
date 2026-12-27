@@ -48,6 +48,7 @@ opt-level = 2
 
 [package.metadata.esp-idf-sys]
 extra_components = [
+    { component_dirs = ["components/tls_memory"] },
     { remote_component = { name = "espressif/mdns", version = "1" } },
     { remote_component = { name = "espressif/mqtt", version = "1" } },
     { remote_component = { name = "espressif/onewire_bus", version = "1" } },

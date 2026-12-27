@@ -158,7 +158,7 @@ when its ID changes:
 | `GET /api/v1/settings`          | yes   | Settings without secrets                                             |
 | `PATCH /api/v1/settings`        | yes   | Changes what is named; the reply says whether the device restarts    |
 | `POST /api/v1/firmware`         | yes   | An image as the raw body                                             |
-| `POST /api/v1/firmware/url`     | yes   | `{"url": "http://..."}`: downloads the image                         |
+| `POST /api/v1/firmware/url`     | yes   | `{"url": "https://...", "verify": true}`: downloads the image        |
 | `POST /api/v1/restart`          | yes   |                                                                      |
 | `POST /api/v1/factory-reset`    | yes   | Erases the settings                                                  |
 
@@ -217,9 +217,13 @@ different.
 Upload an image on the Maintenance page, or enter a URL to download it from. A damaged image, one for other firmware or an
 older version is refused. A new image that restarts before it has joined the network is rolled back.
 
-An image takes 1.89 of the 2.03 MB of a slot. RAM is the tighter limit: some 72 KB is free with MQTT over TLS. There is not
-enough for two TLS sessions, so MQTT over TLS pauses during an update. Everything but the log then gets only the
-answer that an update is running.
+The URL can be `http://` or `https://`. The server's certificate must be from a public certificate authority, unless the
+check is turned off on the page, or with `"verify": false` in the request. Turn it off for a self-signed certificate. The
+connection is then encrypted, but anyone able to intercept it can install firmware of their own.
+
+An image takes 1.90 of the 2.03 MB of a slot. RAM is the tighter limit: some 72 KB is free with MQTT over TLS. A download
+over HTTPS needs most of that, so MQTT pauses during an update. Everything but the log then gets only the answer that an
+update is running.
 
 Dependencies follow the latest releases, except `libc`, held at 0.2.191: 0.2.192 does not build with esp-idf-sys 0.39.0.
 After changing the ESP-IDF components in `Cargo.toml`, also delete `components_esp32*.lock` and touch
@@ -449,3 +453,4 @@ lengths are printed as rejected.
 | `src/device/panel.rs`         | LED and BOOT button                                        |
 | `case/`                       | The 3D-printed case                                        |
 | `web/`                        | The web page, compressed into the firmware                 |
+| `components/tls_memory/`      | Keeps mbedTLS from copying what it encrypts and decrypts   |

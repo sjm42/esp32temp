@@ -508,6 +508,12 @@ async fn firmware(State(app): State<Arc<App>>, request: Request) -> Reply {
 #[serde(deny_unknown_fields)]
 struct Source {
     url: String,
+    #[serde(default = "yes")]
+    verify: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 async fn firmware_from_url(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Reply {
@@ -521,7 +527,7 @@ async fn firmware_from_url(State(app): State<Arc<App>>, headers: HeaderMap, body
             "The URL must start with http:// or https:// and have at most 512 characters",
         ));
     }
-    let outcome = update::download(app, url.into()).map_err(|e| Error(StatusCode::CONFLICT, e))?;
+    let outcome = update::download(app, url.into(), source.verify).map_err(|e| Error(StatusCode::CONFLICT, e))?;
     installed(outcome, false).await
 }
 

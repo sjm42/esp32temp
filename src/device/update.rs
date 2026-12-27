@@ -39,18 +39,16 @@ pub fn upload(app: Arc<App>) -> Result<(mpsc::Sender<Bytes>, Outcome), String> {
     Ok((data, outcome))
 }
 
-pub fn download(app: Arc<App>, url: String) -> Result<Outcome, String> {
-    // A TLS handshake runs on this stack.
-    start(app.clone(), 12 * 1024, move || {
+/// With `verify` off, any certificate of an https server is accepted, such as a self-signed one.
+pub fn download(app: Arc<App>, url: String, verify: bool) -> Result<Outcome, String> {
+    // A TLS handshake runs on this stack, and uses 5 KB of it.
+    start(app.clone(), 8 * 1024, move || {
         let started = Instant::now();
-        // MQTT over TLS makes room for this.
-        while app.mqtt_online.load(Relaxed)
-            && app.with_settings(|s| s.mqtt.tls())
-            && started.elapsed() < Duration::from_secs(5)
-        {
+        // MQTT makes room for this.
+        while app.mqtt_online.load(Relaxed) && started.elapsed() < Duration::from_secs(5) {
             sleep(Duration::from_millis(100));
         }
-        let mut connection = open(url)?;
+        let mut connection = open(url, verify)?;
         write(|| {
             anyhow::ensure!(started.elapsed() < DOWNLOAD_TIMEOUT, "The download took too long");
             let mut data = vec![0; 4096];
@@ -66,18 +64,29 @@ fn failed(e: sys::EspError) -> anyhow::Error {
 }
 
 /// Follows redirects with a new connection each time. ESP-IDF's client crashes if one is reused after a reply with a body.
-fn open(mut url: String) -> anyhow::Result<EspHttpConnection> {
+fn open(mut url: String, verify: bool) -> anyhow::Result<EspHttpConnection> {
+    if !verify && url.starts_with("https://") {
+        info!("Update: downloading without checking the server's certificate");
+    }
     for _ in 0..5 {
         let mut connection = EspHttpConnection::new(&Configuration {
             timeout: Some(Duration::from_secs(20)),
             follow_redirects_policy: FollowRedirectsPolicy::FollowNone,
-            crt_bundle_attach: Some(sys::esp_crt_bundle_attach),
+            // Without any, nothing is checked: see CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY.
+            crt_bundle_attach: verify.then_some(sys::esp_crt_bundle_attach),
             // For the long addresses that download servers redirect to.
             buffer_size: Some(2048),
             buffer_size_tx: Some(2048),
             ..Default::default()
         })?;
-        connection.initiate_request(Method::Get, &url, &[]).map_err(failed)?;
+        connection.initiate_request(Method::Get, &url, &[]).map_err(|e| {
+            let hint = if verify && url.starts_with("https://") {
+                ". If the server is running, its certificate may be one that is not trusted, such as a self-signed one"
+            } else {
+                ""
+            };
+            anyhow::anyhow!("{}{hint}", failed(e))
+        })?;
         connection.initiate_response().map_err(failed)?;
         match connection.status() {
             200 => return Ok(connection),

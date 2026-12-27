@@ -14,8 +14,8 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=y
 # Check certificate validity dates, which ESP-IDF ignores by default. MQTT over TLS waits for the clock.
 CONFIG_MBEDTLS_HAVE_TIME_DATE=y
-# Lets a setting turn off the certificate check. It applies only to connections made with no trusted certificates
-# at all, and mqtt.rs always gives some unless that setting is off.
+# Lets the certificate check be turned off. It applies only to connections made with no trusted certificates at all, and
+# mqtt.rs and update.rs always give some unless the check is turned off.
 CONFIG_ESP_TLS_INSECURE=y
 CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y
 

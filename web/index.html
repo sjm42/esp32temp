@@ -180,7 +180,10 @@
           </form>
           <form id="updateUrl">
             <label>Or let the device download it<input type="url" id="firmwareUrl" maxlength="512" required
-              pattern="https?://.+" placeholder="http://server.example/esp32temp.bin" spellcheck="false"></label>
+              pattern="https?://.+" placeholder="https://server.example/esp32temp.bin" spellcheck="false"></label>
+            <label class="choice"><input type="checkbox" id="firmwareVerify" checked> Check the server's TLS certificate</label>
+            <p class="hint">Turn this off for a server with a self-signed certificate. Anyone able to intercept the
+              connection can then install firmware of their own.</p>
             <button type="submit" id="download">Download and update</button>
           </form>
         </article>
