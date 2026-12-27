@@ -106,6 +106,10 @@ of this one was weak, at -79 dBm.
 - Press TX, if it has that button. It sends at once, and Listen shows "button".
 - Move it to another channel, if it has a switch.
 
+**For a good signal,** hang or stand the sensors upright, as their mounting holes are meant for, with the board's antenna
+upright too. One that was not upright was received over 20 dB weaker. Listen and the Overview show the signal in dBm, and the
+closer to zero, the better. Around -80 only about half of the transmissions get through.
+
 **Wired sensors** are found by themselves and always accepted. With several, warm one with your fingers to see which it is, and
 name it in Settings with the ID from the Overview.
 
