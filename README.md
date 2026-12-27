@@ -26,8 +26,10 @@ lid over for printing, so that its flat outside is down.
 
 The first picture is a photo, the others are rendered from the STL files.
 
-Wired and wireless sensors are both optional. Readings are available on a web page, over a REST API, by MQTT (plain or TLS 1.3) with Home Assistant
-discovery, and over the ESPHome native API.
+Wired and wireless sensors are both optional. Readings are available on a web page, over a REST API, by MQTT (plain or TLS 1.3)
+with Home Assistant discovery, and over the ESPHome native API.
+
+<a href="docs/overview.png"><img src="docs/overview.png" width="600" alt="The Overview page with a freezer and a fridge"></a>
 
 Version 3 joins two projects: esp32temp 2 for the wired sensors, and esp32auriol for the radio and everything else.
 
@@ -91,11 +93,11 @@ those of the neighbours included. To have only your own:
 switch. Names are changed, and sensors removed, under Names in Settings. The Overview has the sensors in the order of that list.
 Up to 24 can be named, and adding them needs no restart.
 
-<a href="docs/listen.png"><img src="docs/listen.png" width="600" alt="The Listen page with one sensor of each type"></a>
+<a href="docs/listen.png"><img src="docs/listen.png" width="600" alt="The Listen page, paused, with sensors of six types"></a>
 
-One sensor of each wireless type, most of them in a freezer. `auriol-8B` has no buttons, as it has been added already;
-its name is shown there too since this picture was taken. A few packets that are "Not accepted" are normal, as some arrive
-damaged. The one here is another form of the reading above it, and is no longer listed.
+Here the list is paused. The freezer and the fridge have been added already, so they are shown with their names and without
+buttons. An older packet of the same sensor has none either. A few packets that are "Not accepted" are normal: the signal
+of this one was weak, at -79 dBm.
 
 **To tell which sensor is which,** add them one at a time, before the next one has batteries. If they are all running already:
 
