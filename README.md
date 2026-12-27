@@ -90,6 +90,12 @@ those of the neighbours included. To have only your own:
 switch. Names are changed, and sensors removed, under Names in Settings. The Overview has the sensors in the order of that list.
 Up to 24 can be named, and adding them needs no restart.
 
+<a href="docs/listen.png"><img src="docs/listen.png" width="600" alt="The Listen page with one sensor of each type"></a>
+
+One sensor of each wireless type, most of them in a freezer. `auriol-8B` has no buttons, as it has been added already. A few
+packets that are "Not accepted" are normal: some arrive damaged, and the Clas Ohlson 36-6720 (`bresser-1-47`) sends each reading
+in a second form that is not needed.
+
 **To tell which sensor is which,** add them one at a time, before the next one has batteries. If they are all running already:
 
 - Compare the temperature and humidity with the sensor's display.
