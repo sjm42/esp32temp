@@ -57,7 +57,7 @@ temperatures followed each other, and none reported a low battery.
 | Clas Ohlson 36-6720     | -20.7 °C | 0.6 °C lower       | Not measured            |
 | Horisont 193006 (Rusta) | -21.2 °C | 1.7 °C lower       | 19 %                    |
 | Biltema 84-0807         | -21.4 °C | 2.0 °C lower       | 40 %                    |
-| A Rubicson one          | -21.7 °C | 2.4 °C lower       | Not measured            |
+| Horisont 193002 (Rusta) | -21.7 °C | 2.4 °C lower       | Not measured            |
 | Clas Ohlson 36-9236     | -21.6 °C | 2.7 °C lower       | 42 %                    |
 | Biltema 84-0820         | -22.9 °C | 3.4 °C lower       | None below about -20 °C |
 
@@ -92,9 +92,9 @@ The display looks the same as those of the [MTX Basic 86-01355](#mtx-basic-86-01
 | Labels dated                | 11/2025                                  |
 | EAN                         | 6411570073501                            |
 
-| <a href="hardware/suomen-lampomittari-7350-front.jpg"><img src="hardware/suomen-lampomittari-7350-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/suomen-lampomittari-7350-back.jpg"><img src="hardware/suomen-lampomittari-7350-back.jpg" height="200" alt="Back: sensor above, display below"></a> | <a href="hardware/suomen-lampomittari-7350-package.jpg"><img src="hardware/suomen-lampomittari-7350-package.jpg" height="200" alt="Package"></a> | <a href="hardware/suomen-lampomittari-7350-package-back.jpg"><img src="hardware/suomen-lampomittari-7350-package-back.jpg" height="200" alt="Back of the package"></a> |
+| <a href="hardware/suomen-lampomittari-7350-package.jpg"><img src="hardware/suomen-lampomittari-7350-package.jpg" height="200" alt="Package"></a> | <a href="hardware/suomen-lampomittari-7350-package-back.jpg"><img src="hardware/suomen-lampomittari-7350-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/suomen-lampomittari-7350-front.jpg"><img src="hardware/suomen-lampomittari-7350-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/suomen-lampomittari-7350-back.jpg"><img src="hardware/suomen-lampomittari-7350-back.jpg" height="200" alt="Back: sensor above, display below"></a> |
 | :---: | :---: | :---: | :---: |
-| Display and sensor | Back: sensor above, display below | Package | Back of the package |
+| Package | Back of the package | Display and sensor | Back: sensor above, display below |
 
 ## Biltema 84-0820
 
@@ -142,9 +142,9 @@ same [Prologue protocol](../README.md#prologue-protocol): list it as `prologue-1
 | ID                       | `9D` and `9E` when new. The first one had `95` after two minutes without batteries |
 | Low battery              | Reported by the first one with two cells of 1.15 V, but not in the first transmission after a start |
 
-| <a href="hardware/biltema-84-0871-front.jpg"><img src="hardware/biltema-84-0871-front.jpg" height="200" alt="Front"></a> | <a href="hardware/biltema-84-0871-back.jpg"><img src="hardware/biltema-84-0871-back.jpg" height="200" alt="Back"></a> | <a href="hardware/biltema-84-0871-battery-compartment.jpg"><img src="hardware/biltema-84-0871-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> | <a href="hardware/biltema-84-0871-package.jpg"><img src="hardware/biltema-84-0871-package.jpg" height="200" alt="Package"></a> | <a href="hardware/biltema-84-0871-package-back.jpg"><img src="hardware/biltema-84-0871-package-back.jpg" height="200" alt="Back of the package"></a> |
+| <a href="hardware/biltema-84-0871-package.jpg"><img src="hardware/biltema-84-0871-package.jpg" height="200" alt="Package"></a> | <a href="hardware/biltema-84-0871-package-back.jpg"><img src="hardware/biltema-84-0871-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/biltema-84-0871-front.jpg"><img src="hardware/biltema-84-0871-front.jpg" height="200" alt="Front"></a> | <a href="hardware/biltema-84-0871-back.jpg"><img src="hardware/biltema-84-0871-back.jpg" height="200" alt="Back"></a> | <a href="hardware/biltema-84-0871-battery-compartment.jpg"><img src="hardware/biltema-84-0871-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> |
 | :---: | :---: | :---: | :---: | :---: |
-| Front | Back | Buttons and channel switch | Package | Back of the package |
+| Package | Back of the package | Front | Back | Buttons and channel switch |
 
 ## Biltema 84-0807
 
@@ -173,9 +173,9 @@ List it as `gtwt03-1-XX` to accept whichever one is on channel 1.
 | Controls                    | Channel switch 1-2-3, TX and C/F buttons, behind the battery cover with two screws |
 | Batch                       | 24/19                                             |
 
-| <a href="hardware/biltema-84-0807-front.jpg"><img src="hardware/biltema-84-0807-front.jpg" height="200" alt="Front"></a> | <a href="hardware/biltema-84-0807-back.jpg"><img src="hardware/biltema-84-0807-back.jpg" height="200" alt="Back"></a> | <a href="hardware/biltema-84-0807-battery-compartment.jpg"><img src="hardware/biltema-84-0807-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> | <a href="hardware/biltema-84-0807-package.jpg"><img src="hardware/biltema-84-0807-package.jpg" height="200" alt="Package"></a> | <a href="hardware/biltema-84-0807-package-back.jpg"><img src="hardware/biltema-84-0807-package-back.jpg" height="200" alt="Back of the package"></a> |
+| <a href="hardware/biltema-84-0807-package.jpg"><img src="hardware/biltema-84-0807-package.jpg" height="200" alt="Package"></a> | <a href="hardware/biltema-84-0807-package-back.jpg"><img src="hardware/biltema-84-0807-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/biltema-84-0807-front.jpg"><img src="hardware/biltema-84-0807-front.jpg" height="200" alt="Front"></a> | <a href="hardware/biltema-84-0807-back.jpg"><img src="hardware/biltema-84-0807-back.jpg" height="200" alt="Back"></a> | <a href="hardware/biltema-84-0807-battery-compartment.jpg"><img src="hardware/biltema-84-0807-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> |
 | :---: | :---: | :---: | :---: | :---: |
-| Front | Back | Buttons and channel switch | Package | Back of the package |
+| Package | Back of the package | Front | Back | Buttons and channel switch |
 
 ## MTX Basic 86-01355 (Motonet)
 
@@ -203,9 +203,9 @@ List it as `rubicson-XX` to accept it whatever its ID is after a battery change.
 | Size                        | Sensor 92 x 40 x 23 mm, display 88 x 59 x 23 mm |
 | EAN                         | 6438025719739                            |
 
-| <a href="hardware/mtx-86-01355-front.jpg"><img src="hardware/mtx-86-01355-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/mtx-86-01355-back.jpg"><img src="hardware/mtx-86-01355-back.jpg" height="200" alt="Back: display and sensor"></a> | <a href="hardware/mtx-86-01355-label.jpg"><img src="hardware/mtx-86-01355-label.jpg" height="200" alt="Label of the display"></a> | <a href="hardware/mtx-86-01355-package.jpg"><img src="hardware/mtx-86-01355-package.jpg" height="200" alt="Package"></a> | <a href="hardware/mtx-86-01355-package-side.jpg"><img src="hardware/mtx-86-01355-package-side.jpg" height="200" alt="Side of the package"></a> | <a href="hardware/mtx-86-01355-package-back.jpg"><img src="hardware/mtx-86-01355-package-back.jpg" height="200" alt="Back of the package"></a> |
+| <a href="hardware/mtx-86-01355-package.jpg"><img src="hardware/mtx-86-01355-package.jpg" height="200" alt="Package"></a> | <a href="hardware/mtx-86-01355-package-back.jpg"><img src="hardware/mtx-86-01355-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/mtx-86-01355-package-side.jpg"><img src="hardware/mtx-86-01355-package-side.jpg" height="200" alt="Side of the package"></a> | <a href="hardware/mtx-86-01355-front.jpg"><img src="hardware/mtx-86-01355-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/mtx-86-01355-back.jpg"><img src="hardware/mtx-86-01355-back.jpg" height="200" alt="Back: display and sensor"></a> | <a href="hardware/mtx-86-01355-label.jpg"><img src="hardware/mtx-86-01355-label.jpg" height="200" alt="Label of the display"></a> |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| Display and sensor | Back: display and sensor | Label of the display | Package | Side of the package | Back of the package |
+| Package | Back of the package | Side of the package | Display and sensor | Back: display and sensor | Label of the display |
 
 ## Bright 021295 (Jula)
 
@@ -232,9 +232,9 @@ the pairing and `rubicson-XX` there is true here too.
 | Batch                       | 2356676-2026                             |
 | EAN                         | 7330571530693                            |
 
-| <a href="hardware/bright-021295-front.jpg"><img src="hardware/bright-021295-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/bright-021295-back.jpg"><img src="hardware/bright-021295-back.jpg" height="200" alt="Back: sensor above, display below"></a> | <a href="hardware/bright-021295-package.jpg"><img src="hardware/bright-021295-package.jpg" height="200" alt="Package"></a> | <a href="hardware/bright-021295-package-back.jpg"><img src="hardware/bright-021295-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/bright-021295-package-side.jpg"><img src="hardware/bright-021295-package-side.jpg" height="200" alt="Side of the package"></a> |
+| <a href="hardware/bright-021295-package.jpg"><img src="hardware/bright-021295-package.jpg" height="200" alt="Package"></a> | <a href="hardware/bright-021295-package-back.jpg"><img src="hardware/bright-021295-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/bright-021295-package-side.jpg"><img src="hardware/bright-021295-package-side.jpg" height="200" alt="Side of the package"></a> | <a href="hardware/bright-021295-front.jpg"><img src="hardware/bright-021295-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/bright-021295-back.jpg"><img src="hardware/bright-021295-back.jpg" height="200" alt="Back: sensor above, display below"></a> |
 | :---: | :---: | :---: | :---: | :---: |
-| Display and sensor | Back: sensor above, display below | Package | Back of the package | Side of the package |
+| Package | Back of the package | Side of the package | Display and sensor | Back: sensor above, display below |
 
 ## Horisont 193002 (Rusta)
 
@@ -263,9 +263,9 @@ is after a battery change.
 | Size                        | Sensor 92 x 40 x 23 mm, display 85 mm across and 20.5 mm thick |
 | EAN                         | 6416273061510                            |
 
-| <a href="hardware/horisont-193002-front.jpg"><img src="hardware/horisont-193002-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/horisont-193002-back.jpg"><img src="hardware/horisont-193002-back.jpg" height="200" alt="Back: display and sensor"></a> | <a href="hardware/horisont-193002-package.jpg"><img src="hardware/horisont-193002-package.jpg" height="200" alt="Package"></a> | <a href="hardware/horisont-193002-package-back.jpg"><img src="hardware/horisont-193002-package-back.jpg" height="200" alt="Back of the package"></a> |
+| <a href="hardware/horisont-193002-package.jpg"><img src="hardware/horisont-193002-package.jpg" height="200" alt="Package"></a> | <a href="hardware/horisont-193002-package-back.jpg"><img src="hardware/horisont-193002-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/horisont-193002-front.jpg"><img src="hardware/horisont-193002-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/horisont-193002-back.jpg"><img src="hardware/horisont-193002-back.jpg" height="200" alt="Back: display and sensor"></a> |
 | :---: | :---: | :---: | :---: |
-| Display and sensor | Back: display and sensor | Package | Back of the package |
+| Package | Back of the package | Display and sensor | Back: display and sensor |
 
 ## Horisont 193006 (Rusta)
 
@@ -295,9 +295,9 @@ both kinds.
 | Controls                    | Channel switch 1-2-3, TX and °C/°F buttons, in the battery compartment |
 | Weather station             | Takes up to three of these                        |
 
-| <a href="hardware/horisont-193006-display.jpg"><img src="hardware/horisont-193006-display.jpg" height="200" alt="Display"></a> | <a href="hardware/horisont-193006-front.jpg"><img src="hardware/horisont-193006-front.jpg" height="200" alt="Front"></a> | <a href="hardware/horisont-193006-back.jpg"><img src="hardware/horisont-193006-back.jpg" height="200" alt="Back"></a> | <a href="hardware/horisont-193006-battery-compartment.jpg"><img src="hardware/horisont-193006-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> | <a href="hardware/horisont-193006-package.jpg"><img src="hardware/horisont-193006-package.jpg" height="200" alt="Package"></a> | <a href="hardware/horisont-193006-package-back.jpg"><img src="hardware/horisont-193006-package-back.jpg" height="200" alt="Back of the package"></a> |
+| <a href="hardware/horisont-193006-package.jpg"><img src="hardware/horisont-193006-package.jpg" height="200" alt="Package"></a> | <a href="hardware/horisont-193006-package-back.jpg"><img src="hardware/horisont-193006-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/horisont-193006-display.jpg"><img src="hardware/horisont-193006-display.jpg" height="200" alt="Display"></a> | <a href="hardware/horisont-193006-front.jpg"><img src="hardware/horisont-193006-front.jpg" height="200" alt="Front"></a> | <a href="hardware/horisont-193006-back.jpg"><img src="hardware/horisont-193006-back.jpg" height="200" alt="Back"></a> | <a href="hardware/horisont-193006-battery-compartment.jpg"><img src="hardware/horisont-193006-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> |
 | :---: | :---: | :---: | :---: | :---: | :---: |
-| Display | Front | Back | Buttons and channel switch | Package | Back of the package |
+| Package | Back of the package | Display | Front | Back | Buttons and channel switch |
 
 ## Clas Ohlson 36-9236
 
@@ -323,9 +323,9 @@ It uses the [Nexus protocol](../README.md#nexus-protocol), so its ID is written 
 | Batch                       | 24091281582                                       |
 | EAN                         | 7393173400085                                     |
 
-| <a href="hardware/clas-ohlson-36-9236-front.jpg"><img src="hardware/clas-ohlson-36-9236-front.jpg" height="200" alt="Front"></a> | <a href="hardware/clas-ohlson-36-9236-back.jpg"><img src="hardware/clas-ohlson-36-9236-back.jpg" height="200" alt="Back"></a> | <a href="hardware/clas-ohlson-36-9236-battery-compartment.jpg"><img src="hardware/clas-ohlson-36-9236-battery-compartment.jpg" height="200" alt="Channel switch"></a> | <a href="hardware/clas-ohlson-36-9236-package.jpg"><img src="hardware/clas-ohlson-36-9236-package.jpg" height="200" alt="Package"></a> | <a href="hardware/clas-ohlson-36-9236-package-back.jpg"><img src="hardware/clas-ohlson-36-9236-package-back.jpg" height="200" alt="Back of the package"></a> |
+| <a href="hardware/clas-ohlson-36-9236-package.jpg"><img src="hardware/clas-ohlson-36-9236-package.jpg" height="200" alt="Package"></a> | <a href="hardware/clas-ohlson-36-9236-package-back.jpg"><img src="hardware/clas-ohlson-36-9236-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/clas-ohlson-36-9236-front.jpg"><img src="hardware/clas-ohlson-36-9236-front.jpg" height="200" alt="Front"></a> | <a href="hardware/clas-ohlson-36-9236-back.jpg"><img src="hardware/clas-ohlson-36-9236-back.jpg" height="200" alt="Back"></a> | <a href="hardware/clas-ohlson-36-9236-battery-compartment.jpg"><img src="hardware/clas-ohlson-36-9236-battery-compartment.jpg" height="200" alt="Channel switch"></a> |
 | :---: | :---: | :---: | :---: | :---: |
-| Front | Back | Channel switch | Package | Back of the package |
+| Package | Back of the package | Front | Back | Channel switch |
 
 ## Clas Ohlson 36-6720
 
@@ -351,6 +351,6 @@ in the Nexus protocol as well, which the firmware leaves out.
 | Batch                       | 26071336754                                       |
 | EAN                         | 7393173293335                                     |
 
-| <a href="hardware/clas-ohlson-36-6720-front.jpg"><img src="hardware/clas-ohlson-36-6720-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/clas-ohlson-36-6720-back.jpg"><img src="hardware/clas-ohlson-36-6720-back.jpg" height="200" alt="Back"></a> | <a href="hardware/clas-ohlson-36-6720-package.jpg"><img src="hardware/clas-ohlson-36-6720-package.jpg" height="200" alt="Package"></a> | <a href="hardware/clas-ohlson-36-6720-package-back.jpg"><img src="hardware/clas-ohlson-36-6720-package-back.jpg" height="200" alt="Back of the package"></a> |
+| <a href="hardware/clas-ohlson-36-6720-package.jpg"><img src="hardware/clas-ohlson-36-6720-package.jpg" height="200" alt="Package"></a> | <a href="hardware/clas-ohlson-36-6720-package-back.jpg"><img src="hardware/clas-ohlson-36-6720-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/clas-ohlson-36-6720-front.jpg"><img src="hardware/clas-ohlson-36-6720-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/clas-ohlson-36-6720-back.jpg"><img src="hardware/clas-ohlson-36-6720-back.jpg" height="200" alt="Back"></a> |
 | :---: | :---: | :---: | :---: |
-| Display and sensor | Back | Package | Back of the package |
+| Package | Back of the package | Display and sensor | Back |
