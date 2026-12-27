@@ -35,7 +35,16 @@ Version 3 joins two projects: esp32temp 2 for the wired sensors, and esp32auriol
 
 ## Hardware
 
-A board with 4 MB flash:
+The device was built and tested with these parts, and the [case](case) is made for the board and the radio:
+
+| Part | Description |
+| --- | --- |
+| [WeAct ESP32C3 development board](https://www.aliexpress.com/item/1005004960064227.html) | ESP32-C3FH4 with 4 MB flash and 400 kB RAM, Wi-Fi antenna on the board, USB-C, BOOT and EN buttons. [Data from the maker](https://github.com/WeActStudio/WeActStudio.ESP32C3CoreBoard) |
+| [CC1101 wireless module with SMA antenna, 433 MHz](https://www.aliexpress.com/item/1005004333776584.html) | Receives the wireless sensors. 2x4 pin header, SMA socket and a 433 MHz antenna. Runs on 3.3 V, not 5 V |
+| DS18B20 and a 4.7 kOhm resistor | For wired sensors, if any |
+
+The links are to the products that were bought, not advertisements. Any other ESP32-C3 or ESP32 board needs 4 MB flash too. It
+is connected like this:
 
 | Function                  | ESP32-C3 (WeAct) | ESP-WROOM-32 (not tested yet) |
 |---------------------------|------------------|-------------------------------|
