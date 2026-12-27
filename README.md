@@ -13,7 +13,8 @@ Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
 - **Emax** compatible temperature and humidity sensors, such as Horisont 193006 (Rusta), with the same radio although they
   use FSK
 
-The devices, with pictures, are in [Supported hardware](docs/supported-hardware.md).
+The devices, with pictures, are in [Supported hardware](docs/supported-hardware.md), and so is
+[which ones to choose](docs/supported-hardware.md#using-several-sensors) if you want several.
 
 Wired and wireless sensors are both optional. Readings are available on a web page, over a REST API, by MQTT (plain or TLS 1.3) with Home Assistant
 discovery, and over the ESPHome native API.

@@ -17,6 +17,34 @@
 
 Wiring of the DS18B20 and the radio, and the radio protocols, are in the [README](../README.md).
 
+## Using several sensors
+
+These have a permanent ID, a channel switch or both, so each keeps its name, topics and history when its batteries are replaced:
+
+| Device                   | Channel switch | ID after a battery change | List it as      | How many |
+|--------------------------|----------------|---------------------------|-----------------|----------|
+| DS18B20                  | Not needed     | Stays the same            | Not needed      | Any      |
+| Auriol 4-LD5210          | 1-3            | Stays the same            | `auriol-8B`     | Any      |
+| Biltema 84-0807          | 1-3            | Stays the same            | `gtwt03-1-59`   | Any      |
+| Clas Ohlson 36-6720      | None           | Stays the same            | `bresser-1-47`  | Any      |
+| Biltema 84-0820, 84-0871 | 1-3            | Often changes             | `prologue-1-XX` | 3 in all |
+| Horisont 193006 (Rusta)  | 1-3            | Changes                   | `emax-1-XX`     | 3        |
+| Clas Ohlson 36-9236      | 1-3            | Changes                   | `nexus-1-XX`    | 3        |
+
+With a permanent ID, list each sensor by its own. The others are told apart by their channel: `XX` stands for whichever one is
+on it, so give each its own. The channels are shared by all sensors of the same protocol, but not with those of another. A
+neighbour's sensor on the same channel would be mixed up with yours.
+
+> [!WARNING]
+> **These choose another ID at every start, and have no channel switch:** Suomen Lämpömittari 7350, MTX Basic 86-01355
+> (Motonet), Bright 021295 (Jula) and Horisont 193002 (Rusta).
+>
+> One of them works well, listed as `rubicson-XX`. With more, the others have to be listed by their IDs, and those changed in the
+> settings after each battery change. All four count together, as they use the same protocol.
+>
+> Their own displays can also lose the sensor then. Taking the batteries out of the display for a moment helped with the
+> Horisont 193002.
+
 ## Suomen Lämpömittari 7350
 
 Sold in Finland as **"Langaton lämpömittari / Trådlös termometer"** (wireless thermometer) by Suomen Lämpömittari Oy, and
@@ -292,7 +320,7 @@ in the Nexus protocol as well, which the firmware leaves out.
 |---------------------------|----------------------------------------------------------------------|
 | Sends                     | Temperature in steps of 0.1 °F, battery state. No usable humidity    |
 | Interval                  | 114 s                                                                |
-| Channel                   | Both send channel 1                                                  |
+| Channel                   | Always 1. The sensor has no switch and no button                     |
 | ID                        | `B5` and `47`. **Stays the same when the batteries are replaced**, also after more than two minutes without them |
 | Low battery               | Not reported with two cells of 1.285 V. The display has a symbol for it, which stayed off. Lower voltages were not tried |
 
