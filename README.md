@@ -4,13 +4,14 @@ Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
 
 - **DS18B20** 1-Wire sensors on any free pin
 - **Auriol 4-LD5210** temperature and humidity sensors, received with a CC1101 433 MHz radio
-- **Rubicson** compatible temperature sensors, such as Suomen Lämpömittari 7351, MTX 86-01355, Bright 021295 and
-  Horisont 193002, with the same radio
+- **Rubicson** compatible temperature sensors, such as Suomen Lämpömittari 7351, MTX Basic 86-01355 (Motonet),
+  Bright 021295 (Jula) and Horisont 193002 (Rusta), with the same radio
 - **Prologue** compatible temperature and humidity sensors, such as Biltema 84-0820 and 84-0871, with the same radio
 - **Globaltronics GT-WT-03** compatible temperature and humidity sensors, such as Biltema 84-0807, with the same radio
 - **Nexus** compatible temperature and humidity sensors, such as Clas Ohlson 36-9236, with the same radio
 - **Bresser 3CH** compatible temperature sensors, such as Clas Ohlson 36-6720, with the same radio
-- **Emax** compatible temperature and humidity sensors, such as Horisont 193006, with the same radio although they use FSK
+- **Emax** compatible temperature and humidity sensors, such as Horisont 193006 (Rusta), with the same radio although they
+  use FSK
 
 The devices, with pictures, are in [Supported hardware](docs/supported-hardware.md).
 

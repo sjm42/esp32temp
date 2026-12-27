@@ -1,19 +1,19 @@
 # Supported hardware
 
-| Device                                                      | Type                               | Status           |
-|-------------------------------------------------------------|------------------------------------|------------------|
-| DS18B20                                                     | Wired, temperature                 | Supported        |
-| Auriol 4-LD5210                                             | 433 MHz, temperature and humidity  | Supported        |
-| [Suomen Lämpömittari 7350](#suomen-lämpömittari-7350)       | 433 MHz, temperature               | Supported        |
-| [Biltema 84-0820](#biltema-84-0820)                         | 433 MHz, temperature and humidity  | Supported        |
-| [Biltema 84-0871](#biltema-84-0871)                         | 433 MHz, temperature and humidity  | Supported        |
-| [Biltema 84-0807](#biltema-84-0807)                         | 433 MHz, temperature and humidity  | Supported        |
-| [MTX Basic 86-01355](#mtx-basic-86-01355)                   | 433 MHz, temperature               | Supported        |
-| [Bright 021295](#bright-021295)                             | 433 MHz, temperature               | Supported        |
-| [Horisont 193002](#horisont-193002)                         | 433 MHz, temperature               | Supported        |
-| [Horisont 193006](#horisont-193006)                         | 433 MHz, temperature and humidity  | Supported        |
-| [Clas Ohlson 36-9236](#clas-ohlson-36-9236)                 | 433 MHz, temperature and humidity  | Supported        |
-| [Clas Ohlson 36-6720](#clas-ohlson-36-6720)                 | 433 MHz, temperature               | Supported        |
+| Device                                                      | Type                              | Status    |
+|-------------------------------------------------------------|-----------------------------------|-----------|
+| DS18B20                                                     | Wired, temperature                | Supported |
+| Auriol 4-LD5210                                             | 433 MHz, temperature and humidity | Supported |
+| [Suomen Lämpömittari 7350](#suomen-lämpömittari-7350)       | 433 MHz, temperature              | Supported |
+| [Biltema 84-0820](#biltema-84-0820)                         | 433 MHz, temperature and humidity | Supported |
+| [Biltema 84-0871](#biltema-84-0871)                         | 433 MHz, temperature and humidity | Supported |
+| [Biltema 84-0807](#biltema-84-0807)                         | 433 MHz, temperature and humidity | Supported |
+| [MTX Basic 86-01355 (Motonet)](#mtx-basic-86-01355-motonet) | 433 MHz, temperature              | Supported |
+| [Bright 021295 (Jula)](#bright-021295-jula)                 | 433 MHz, temperature              | Supported |
+| [Horisont 193002 (Rusta)](#horisont-193002-rusta)           | 433 MHz, temperature              | Supported |
+| [Horisont 193006 (Rusta)](#horisont-193006-rusta)           | 433 MHz, temperature and humidity | Supported |
+| [Clas Ohlson 36-9236](#clas-ohlson-36-9236)                 | 433 MHz, temperature and humidity | Supported |
+| [Clas Ohlson 36-6720](#clas-ohlson-36-6720)                 | 433 MHz, temperature              | Supported |
 
 Wiring of the DS18B20 and the radio, and the radio protocols, are in the [README](../README.md).
 
@@ -26,8 +26,8 @@ A set of a display (Art. No. 7350) and an outdoor sensor without a display (Art.
 uses the [Rubicson protocol](../README.md#rubicson-protocol), so its ID is written like `rubicson-FB`.
 List it as `rubicson-XX` to accept it whatever its ID is after a battery change.
 
-The display looks the same as those of the [MTX Basic 86-01355](#mtx-basic-86-01355) and the [Bright 021295](#bright-021295), but
-the sensor is another one, in another case.
+The display looks the same as those of the [MTX Basic 86-01355](#mtx-basic-86-01355-motonet) and the
+[Bright 021295](#bright-021295-jula), but the sensor is another one, in another case.
 
 | Observed with one sensor |                                                          |
 |--------------------------|----------------------------------------------------------|
@@ -130,7 +130,7 @@ List it as `gtwt03-1-XX` to accept whichever one is on channel 1.
 | :---: | :---: | :---: | :---: | :---: |
 | Front | Back | Buttons and channel switch | Package | Back of the package |
 
-## MTX Basic 86-01355
+## MTX Basic 86-01355 (Motonet)
 
 Sold by Motonet as **"Langaton lämpömittari / Trådlös termometer"** (wireless thermometer for indoor and outdoor use) under its
 brand MTX Basic. A set of a display and an outdoor sensor without a display.
@@ -160,12 +160,12 @@ List it as `rubicson-XX` to accept it whatever its ID is after a battery change.
 | :---: | :---: | :---: | :---: | :---: | :---: |
 | Display and sensor | Back: display and sensor | Label of the display | Package | Side of the package | Back of the package |
 
-## Bright 021295
+## Bright 021295 (Jula)
 
 Sold by Jula as **"Lämpömittari / Termometer / Thermometer"** under its brand Bright, item number 021295, model EM3351K. The
 label calls it "Wireless thermometer white". A set of a display and an outdoor sensor without a display.
 
-It looks the same as the [MTX Basic 86-01355](#mtx-basic-86-01355), and its sensor sends the same: the
+It looks the same as the [MTX Basic 86-01355](#mtx-basic-86-01355-motonet), and its sensor sends the same: the
 [Rubicson protocol](../README.md#rubicson-protocol) with one more gap before the end of each packet. What is said about the ID,
 the pairing and `rubicson-XX` there is true here too.
 
@@ -189,13 +189,13 @@ the pairing and `rubicson-XX` there is true here too.
 | :---: | :---: | :---: | :---: | :---: |
 | Display and sensor | Back: sensor above, display below | Package | Back of the package | Side of the package |
 
-## Horisont 193002
+## Horisont 193002 (Rusta)
 
 Sold by Rusta as **"Horisont Basic-3, sisä- ja ulkolämpömittari / Inomhus- och utomhustermometer"** (indoor and outdoor
 thermometer), item number 193002, model EM3349, made by Horisont Enterprises Ltd Oy. A set of a round display with a clock and
 an outdoor sensor without a display.
 
-The sensor looks the same as that of the [MTX Basic 86-01355](#mtx-basic-86-01355) and the [Bright 021295](#bright-021295), and
+The sensor looks the same as that of the [MTX Basic 86-01355](#mtx-basic-86-01355-motonet) and the [Bright 021295](#bright-021295-jula), and
 sends the same: the [Rubicson protocol](../README.md#rubicson-protocol). List it as `rubicson-XX` to accept it whatever its ID
 is after a battery change.
 
@@ -220,7 +220,7 @@ is after a battery change.
 | :---: | :---: | :---: | :---: |
 | Display and sensor | Back: display and sensor | Package | Back of the package |
 
-## Horisont 193006
+## Horisont 193006 (Rusta)
 
 Sold by Rusta as **"Lisäanturi / Extra sensor för Horisont Pro-5 sääasemaan / väderstationen"** (extra sensor for the weather
 station Horisont Pro-5), made by Horisont Enterprises Ltd Oy.
