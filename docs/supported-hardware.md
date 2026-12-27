@@ -187,8 +187,9 @@ in the Nexus protocol as well, which the firmware leaves out.
 | Sends                     | Temperature in steps of 0.1 °F, battery state. No usable humidity    |
 | Interval                  | 114 s                                                                |
 | Channel                   | Always 1. The sensor has no switch and no button                     |
-| ID                        | `B5` and `47`. **Stays the same when the batteries are replaced**, also after more than two minutes without them |
+| ID                        | `B5` and `47`. **Stays the same when the batteries are replaced**, one of them even after nine hours without |
 | Low battery               | Not reported with two cells of 1.285 V. The display has a symbol for it, which stayed off. Lower voltages were not tried |
+| Signal                    | One was hardly received, at -79 dBm, until it was put upright in about the same place. Then it had -58 dBm |
 
 | From the package and labels |                                                   |
 |-----------------------------|---------------------------------------------------|
