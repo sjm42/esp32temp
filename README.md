@@ -267,7 +267,7 @@ check byte, so a packet is accepted if at least 3 copies are identical, the type
 | 1    | Transmit button   | 1 when TX was pressed                                    |
 | 2    | Channel - 1       | Matches all three switch positions                       |
 | 12   | Temperature x 10  | Two's complement                                         |
-| 8    | Humidity in %     | 34 to 99. Known to be 0xCC from sensors that do not measure it |
+| 8    | Humidity in %     | 34 to 99. 0xCC below about -20 C, which is reported as none. Known to be the same from sensors that do not measure it |
 | 1    | Unknown           | 1. Not sent by all sensors                               |
 
 What is "known" is from the description in [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/prologue.c).

@@ -46,6 +46,24 @@ neighbour's sensor on the same channel would be mixed up with yours.
 > Their own displays can also lose the sensor then. Taking the batteries out of the display for a moment helped with the
 > Horisont 193002.
 
+## In a freezer
+
+One of each type spent a night in a freezer, all at once, with good batteries. All were received through the closed door, their
+temperatures followed each other, and none reported a low battery.
+
+| Device                  | Lowest   | Against the Auriol | Humidity                |
+|-------------------------|----------|--------------------|-------------------------|
+| Auriol 4-LD5210         | -19.3 °C |                    | 33 %                    |
+| Clas Ohlson 36-6720     | -20.7 °C | 0.6 °C lower       | Not measured            |
+| Horisont 193006 (Rusta) | -21.2 °C | 1.7 °C lower       | 19 %                    |
+| Biltema 84-0807         | -21.4 °C | 2.0 °C lower       | 40 %                    |
+| A Rubicson one          | -21.7 °C | 2.4 °C lower       | Not measured            |
+| Clas Ohlson 36-9236     | -21.6 °C | 2.7 °C lower       | 42 %                    |
+| Biltema 84-0820         | -22.9 °C | 3.4 °C lower       | None below about -20 °C |
+
+The differences are averages, and were steady. They do not tell which one is right: the sensors were not all in the same spot,
+and none of them was compared with an accurate thermometer.
+
 ## Suomen Lämpömittari 7350
 
 Sold in Finland as **"Langaton lämpömittari / Trådlös termometer"** (wireless thermometer) by Suomen Lämpömittari Oy, and
