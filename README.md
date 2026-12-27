@@ -64,15 +64,64 @@ A short press of the button restarts into the setup network with the settings ke
 2. In Settings, set an admin token and the Wi-Fi network, and whether a radio is connected. Readings are open to everyone
    on the network; the token is needed for settings, updates and restarts. The web page is not encrypted, so neither is
    the token.
-3. On the network, open `http://esp32temp-<id>.local/` or its address. Wired sensors appear by themselves. Listen shows
-   everything heard by radio, and "Add this sensor" gives a sensor a name. Then choose in Settings whether to accept any
-   wireless sensor or only the named ones.
+3. On the network, open `http://esp32temp-<id>.local/` or its address, and [add your sensors](#adding-sensors).
 
 Settings can also be sent over USB serial as one line of JSON, in the form `PATCH /api/v1/settings` takes. No token is
 needed there.
 
 If `WIFI_SSID` and `WIFI_PASS` are set in the environment of the build, a device without settings joins that network. Such
 an image contains the password. To set the admin token on the device, use the setup network (press the button) or USB.
+
+## Adding sensors
+
+Accepted sensors are on the Overview, and go to MQTT and ESPHome too. A new device accepts every wireless sensor it hears,
+those of the neighbours included. To have only your own:
+
+1. Unlock the page with the admin token.
+2. Put the batteries into one sensor, and set its channel if it has a switch.
+3. Open Listen and find the sensor there. The latest transmission is at the top, and most sensors send about once a minute.
+4. Press the button under it and give the sensor a name:
+   - **Add this ID only** if the sensor has a permanent ID.
+   - **Add whichever is on channel 1**, or **whichever of this type is on**, if its ID changes with the batteries.
+   - **Add this sensor** if there is no choice.
+5. Do the same with the next one. At the end, choose "Accept only the sensors named below" in Settings, and save.
+
+[Using several sensors](docs/supported-hardware.md#using-several-sensors) tells which sensors have a permanent ID or a channel
+switch. Names are changed, and sensors removed, under Names in Settings. The Overview has the sensors in the order of that list.
+Up to 24 can be named, and adding them needs no restart.
+
+**To tell which sensor is which,** add them one at a time, before the next one has batteries. If they are all running already:
+
+- Compare the temperature and humidity with the sensor's display.
+- Hold it in your hand or breathe on it, and see which temperature rises.
+- Press TX, if it has that button. It sends at once, and Listen shows "button".
+- Move it to another channel, if it has a switch.
+
+**Wired sensors** are found by themselves and always accepted. With several, warm one with your fingers to see which it is, and
+name it in Settings with the ID from the Overview.
+
+### IDs
+
+The ID of a wired sensor is the 16 hex digits of its ROM code, starting with 28. That of a wireless one is its model and what it
+sends, together with its channel if that matters. `XX` stands for any ID, so that a sensor keeps its name, topics and history
+when its ID changes:
+
+| Protocol  | Written as      | With any ID     | After a battery change |
+|-----------|-----------------|-----------------|------------------------|
+| Auriol    | `auriol-8B`     | -               | Stays the same         |
+| Bresser   | `bresser-1-47`  | `bresser-1-XX`  | Stays the same         |
+| Emax      | `emax-1-47B`    | `emax-1-XX`     | Changes                |
+| GT-WT-03  | `gtwt03-1-59`   | `gtwt03-1-XX`   | Stays the same         |
+| Nexus     | `nexus-1-2C`    | `nexus-1-XX`    | Changes                |
+| Prologue  | `prologue-1-96` | `prologue-1-XX` | Often changes          |
+| Rubicson  | `rubicson-FB`   | `rubicson-XX`   | Changes                |
+
+- **With a channel,** as in `prologue-1-XX`, it is whichever Prologue sensor is on channel 1. Give each of your sensors its own
+  channel. Moving a sensor to another channel changes its ID here.
+- **`rubicson-XX`** has no channel, as those sensors have no switch. It is the latest one heard that is not listed itself. That
+  serves one sensor well. With two, list the other as `rubicson-0A`, and change that when you replace its batteries.
+- **A neighbour's sensor** on the same channel, or any Rubicson one, would be taken for yours. Except for Emax, there are only
+  256 different IDs, so even a permanent one can be the same by chance.
 
 ## REST API
 
@@ -98,25 +147,6 @@ Errors are `{"error": "..."}`.
 curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d '{"accept_any": false, "sensors": [{"id": "auriol-8B", "name": "Freezer"}]}' http://esp32temp-47b504.local/api/v1/settings
 ```
-
-The ID of a wired sensor is the 16 hex digits of its ROM code, starting with 28. That of a wireless one is its model and
-the ID it sends.
-
-Prologue sensors often choose another ID when their batteries are replaced, and two of them can have the same. Their IDs
-therefore include the channel, as in `prologue-1-96`. **`prologue-1-XX` stands for whichever Prologue sensor is on channel 1**:
-it keeps its name, topics and history when the ID changes. Give each of your sensors its own channel. A neighbour's sensor on
-the same channel would be mixed up with yours.
-
-The IDs of Bresser and GT-WT-03 sensors are written the same way, as `bresser-1-47` and `gtwt03-1-59`, or `bresser-1-XX` and
-`gtwt03-1-XX`. They stay the same when the batteries are replaced, but with only 256 different ones a neighbour's sensor can
-have the same.
-
-Those of Emax and Nexus sensors are written as `emax-1-47B` and `nexus-1-2C`, or `emax-1-XX` and `nexus-1-XX`, and change
-when the batteries are replaced.
-
-Rubicson sensors also choose another ID at every start, but have no channel switch. **`rubicson-XX` stands for the latest one
-heard that is not listed itself.** That serves one sensor well. With two, list the other as `rubicson-0A` and change that when
-you replace its batteries. A neighbour's sensor would be taken for yours.
 
 A wireless sensor not heard for 10 minutes is offline, and a wired one after two missed readings.
 
