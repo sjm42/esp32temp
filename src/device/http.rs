@@ -1,11 +1,14 @@
 //! Web pages and the REST API, and the ESPHome API on the same runtime.
 
 use std::{
+    convert::Infallible,
     net::{Ipv4Addr, SocketAddr},
+    pin::Pin,
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering::Relaxed},
     },
+    task::{Context, Poll},
     time::Duration,
 };
 
@@ -19,7 +22,7 @@ use axum::{
 };
 use esp_idf_svc::{io::vfs::MountedEventfs, ota::EspOta};
 use esp_idf_sys as sys;
-use esp32temp::{sensor::SensorId, settings::MAX_JSON};
+use esp32temp::{registry::sensors_json, sensor::SensorId, settings::MAX_JSON};
 use http_body_util::BodyExt;
 use hyper::server::conn::http1;
 use hyper_util::{
@@ -267,6 +270,29 @@ fn ok(value: Value) -> Reply {
     Ok(no_store(value).into_response())
 }
 
+/// Sends a long JSON text piece by piece, without ever holding it in one block of memory.
+struct Pieces(std::vec::IntoIter<String>);
+
+impl hyper::body::Body for Pieces {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<hyper::body::Frame<Bytes>, Infallible>>> {
+        Poll::Ready(self.0.next().map(|piece| Ok(hyper::body::Frame::data(piece.into()))))
+    }
+}
+
+fn ok_pieces(pieces: Vec<String>) -> Reply {
+    let headers = [
+        (header::CONTENT_TYPE, "application/json"),
+        (header::CACHE_CONTROL, "no-store"),
+    ];
+    Ok((headers, Body::new(Pieces(pieces.into_iter()))).into_response())
+}
+
 fn token(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(header::AUTHORIZATION)?
@@ -372,7 +398,7 @@ async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
 
 async fn sensors(State(app): State<Arc<App>>) -> Reply {
     let list = app.with_registry(|r, s| r.published(s, uptime_s()));
-    ok(json!({ "sensors": list.iter().map(|p| p.json()).collect::<Vec<_>>() }))
+    ok_pieces(sensors_json(&list))
 }
 
 async fn sensor(State(app): State<Arc<App>>, Path(id): Path<String>) -> Reply {
@@ -394,7 +420,7 @@ struct Since {
 }
 
 async fn heard(State(app): State<Arc<App>>, Query(query): Query<Since>) -> Reply {
-    ok(app.with_registry(|r, s| r.heard_json(s, query.since, uptime_s())))
+    ok_pieces(app.with_registry(|r, s| r.heard_json(s, query.since, uptime_s())))
 }
 
 /// Gets the requests that `wants_log` left: those without a valid token.

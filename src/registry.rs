@@ -201,13 +201,11 @@ impl Registry {
         out
     }
 
-    /// Transmissions after sequence number `since`, newest first.
-    pub fn heard_json(&self, settings: &Settings, since: u32, now_s: u64) -> Value {
-        let list: Vec<_> = self
-            .heard
-            .iter()
-            .take_while(|h| h.seq > since)
-            .map(|h| {
+    /// Transmissions after sequence number `since`, newest first, as the pieces of a JSON text.
+    pub fn heard_json(&self, settings: &Settings, since: u32, now_s: u64) -> Vec<String> {
+        json_list(
+            format!("{{\"seq\":{},\"heard\":[", self.seq),
+            self.heard.iter().take_while(|h| h.seq > since).map(|h| {
                 json!({
                     "seq": h.seq,
                     "age_s": now_s.saturating_sub(h.at_s),
@@ -221,10 +219,26 @@ impl Registry {
                     "rejected": h.result.err().map(|e| e.to_string()),
                     "listed": h.result.is_ok_and(|r| settings.sensors.iter().any(|s| s.id.covers(r.sensor()))),
                 })
-            })
-            .collect();
-        json!({ "seq": self.seq, "heard": list })
+            }),
+        )
     }
+}
+
+/// A list as the pieces of a JSON text. All of it as one `Value` would need more memory than the device has.
+fn json_list(start: String, items: impl Iterator<Item = Value>) -> Vec<String> {
+    let mut pieces = vec![start];
+    for (i, item) in items.enumerate() {
+        let comma = if i == 0 { "" } else { "," };
+        let mut piece = format!("{comma}{item}");
+        piece.shrink_to_fit();
+        pieces.push(piece);
+    }
+    pieces.push("]}".into());
+    pieces
+}
+
+pub fn sensors_json(list: &[Published]) -> Vec<String> {
+    json_list("{\"sensors\":[".into(), list.iter().map(Published::json))
 }
 
 fn default_name(id: SensorId) -> String {
@@ -292,6 +306,10 @@ impl Published {
 pub(crate) mod tests {
     use super::*;
     use crate::{decoder::Coding, settings::NamedSensor};
+
+    fn parse(pieces: &[String]) -> Value {
+        serde_json::from_str(&pieces.concat()).unwrap()
+    }
 
     pub const WIRED: SensorId = SensorId::Wired(0x281C_B801_0000_00A2);
 
@@ -447,7 +465,7 @@ pub(crate) mod tests {
                 );
             }
         }
-        let heard = &r.heard_json(&s, 0, 1005)["heard"][0];
+        let heard = &parse(&r.heard_json(&s, 0, 1005))["heard"][0];
         assert_eq!(heard["listed"], true);
         assert_eq!(heard["reading"]["id"], "prologue-1-69");
         assert_eq!(heard["reading"]["any_id"], "prologue-1-XX");
@@ -523,12 +541,19 @@ pub(crate) mod tests {
             });
         }
         r.record(reception(0x8B, 50)).unwrap();
-        let all = r.heard_json(&s, 0, 60);
+        let pieces = r.heard_json(&s, 0, 60);
+        assert!(pieces.iter().all(|p| p.len() < 600), "each needs a block of memory");
+        let all = parse(&pieces);
         assert_eq!(all["heard"].as_array().unwrap().len(), MAX_HEARD);
         assert_eq!(all["heard"][0]["reading"]["temperature"], -11.6);
         assert_eq!(all["heard"][0]["listed"], true);
         assert_eq!(all["heard"][1]["rejected"], "only 2 matching repeats");
-        assert_eq!(r.heard_json(&s, 49, 60)["heard"].as_array().unwrap().len(), 2);
+        assert_eq!(parse(&r.heard_json(&s, 49, 60))["heard"].as_array().unwrap().len(), 2);
+        assert_eq!(parse(&r.heard_json(&s, 99, 60)), json!({"seq": 51, "heard": []}));
+        assert_eq!(
+            parse(&sensors_json(&r.published(&s, 60)))["sensors"][0]["id"],
+            "auriol-8B"
+        );
         assert_eq!(r.accepted(), 1);
     }
 
