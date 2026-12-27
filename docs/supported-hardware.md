@@ -56,7 +56,7 @@ Prices in Finnish web shops on 2026-12-27:
 | Biltema 84-0820 | Sensor | [Biltema](https://www.biltema.fi/toimisto---tekniikka/lampomittarit/ulkolampomittarit/lisaanturi-tuotteeseen-84-0866-2000050832) | 11.95 € |
 | Biltema 84-0871 | Sensor | [Biltema](https://www.biltema.fi/toimisto---tekniikka/saaasemat/lisaanturi-tuotteeseen-84-0865-2000050833) | 9.95 € |
 | Bright 021295 | Sensor and display | [Jula](https://www.jula.fi/catalog/koti/kuluttajaelektroniikka/lampomittarit-ja-saaasemat/digitaaliset-lampomittarit/sisa-ulkolampomittari-021295/) | 9.99 € |
-| Clas Ohlson 36-6720 | Sensor and display | Clas Ohlson: [36-6720](https://www.clasohlson.com/fi/Langaton-ulko--sisalampomittari/p/36-6720), [36-6720-1](https://www.clasohlson.com/fi/Langaton-ulko--sisalampomittari/p/36-6720-1) | 14.99 € |
+| Clas Ohlson 36-6720 | Sensor and display | Clas Ohlson: [36-6720](https://www.clasohlson.com/fi/Langaton-ulko--sisalampomittari/p/36-6720), [36-6720-1](https://www.clasohlson.com/fi/Langaton-ulko--sisalampomittari/p/36-6720-1) (black) | 14.99 € |
 | Clas Ohlson 36-9236 | Sensor | [Clas Ohlson](https://www.clasohlson.com/fi/Lampotila-anturi---kosteusanturi-saaasemaan/p/36-9236) | 9.99 € |
 | Horisont 193002 | Sensor and display | [Rusta](https://www.rusta.com/fi-fi/keittio-ja-koti/sahko-ja-ilma/lampomittarit-ja-saaasemat/lampomittari-183501250101) | 9.99 €, normally 12.99 € |
 | Horisont 193006 | Sensor | [Rusta](https://www.rusta.com/fi-fi/keittio-ja-koti/sahko-ja-ilma/lampomittarit-ja-saaasemat/lisaanturi-183501270101) | 7.99 €, normally 9.99 € |
