@@ -13,8 +13,9 @@ Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
 - **Rubicson** compatible temperature sensors, such as Bright 021295 (Jula), Horisont 193002 (Rusta),
   MTX Basic 86-01355 (Motonet) and Suomen Lämpömittari 7351, with the same radio
 
-The devices, with pictures, are in [Supported hardware](docs/supported-hardware.md), and so is
-[which ones to choose](docs/supported-hardware.md#using-several-sensors) if you want several.
+The devices, with pictures, are in [Supported hardware](docs/supported-hardware.md), and so are
+[which ones to choose](docs/supported-hardware.md#using-several-sensors) if you want several, and
+[prices with links to shops](docs/supported-hardware.md#prices-and-shops).
 
 A 3D-printed case for the ESP32-C3 board and the radio is in [case](case): the [base](case/Base.stl) and the [lid](case/Lid.stl)
 to print, and the [design](case/esp32temp_case_v9.mitcad) for Mitcad. The two parts snap together. Turn the

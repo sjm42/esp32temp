@@ -46,6 +46,27 @@ neighbour's sensor on the same channel would be mixed up with yours.
 > Their own displays can also lose the sensor then. Taking the batteries out of the display for a moment helped with the
 > Horisont 193002.
 
+## Prices and shops
+
+Prices in Finnish web shops on 2026-12-27:
+
+| Product | Contents | Shop | Price |
+| --- | --- | --- | ---: |
+| Biltema 84-0807 | Sensor | [Biltema](https://www.biltema.fi/toimisto---tekniikka/saaasemat/lisaanturi-tuotteeseen-84-0806-2000053726) | 9.95 € |
+| Biltema 84-0820 | Sensor | [Biltema](https://www.biltema.fi/toimisto---tekniikka/lampomittarit/ulkolampomittarit/lisaanturi-tuotteeseen-84-0866-2000050832) | 11.95 € |
+| Biltema 84-0871 | Sensor | [Biltema](https://www.biltema.fi/toimisto---tekniikka/saaasemat/lisaanturi-tuotteeseen-84-0865-2000050833) | 9.95 € |
+| Bright 021295 | Sensor and display | [Jula](https://www.jula.fi/catalog/koti/kuluttajaelektroniikka/lampomittarit-ja-saaasemat/digitaaliset-lampomittarit/sisa-ulkolampomittari-021295/) | 9.99 € |
+| Clas Ohlson 36-6720 | Sensor and display | Clas Ohlson: [36-6720](https://www.clasohlson.com/fi/Langaton-ulko--sisalampomittari/p/36-6720), [36-6720-1](https://www.clasohlson.com/fi/Langaton-ulko--sisalampomittari/p/36-6720-1) | 14.99 € |
+| Clas Ohlson 36-9236 | Sensor | [Clas Ohlson](https://www.clasohlson.com/fi/Lampotila-anturi---kosteusanturi-saaasemaan/p/36-9236) | 9.99 € |
+| Horisont 193002 | Sensor and display | [Rusta](https://www.rusta.com/fi-fi/keittio-ja-koti/sahko-ja-ilma/lampomittarit-ja-saaasemat/lampomittari-183501250101) | 9.99 €, normally 12.99 € |
+| Horisont 193006 | Sensor | [Rusta](https://www.rusta.com/fi-fi/keittio-ja-koti/sahko-ja-ilma/lampomittarit-ja-saaasemat/lisaanturi-183501270101) | 7.99 €, normally 9.99 € |
+| MTX Basic 86-01355 | Sensor and display | [Motonet](https://www.motonet.fi/tuote/mtx-basic-langaton-lampomittari-sisa-ja-ulkokayttoon?product=86-01355) | 9.99 € |
+| Suomen Lämpömittari 7350 | Sensor and display | [Verkkokauppa.com](https://www.verkkokauppa.com/fi/product/304688/Suomen-Lampomittari-7350-langaton-sisa-ulkolampomittari-valk) | 19.99 € |
+
+Clas Ohlson also sells a sensor alone, [36-6726](https://www.clasohlson.com/fi/Lampotila-anturi---kosteusmittari/p/36-6726), for 9.99 €. The shop says that it
+is compatible with the 36-6720. If it sends the same, it would be the best one to buy: the ID of the 36-6720 is permanent, so
+any number of them can be used. **It has not been tested yet.**
+
 ## In a freezer
 
 One of each type spent a night in a freezer, all at once, with good batteries. All were received through the closed door, their
