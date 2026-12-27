@@ -1,19 +1,19 @@
 # Supported hardware
 
-| Device                                                      | Type                              | Protocol                                        | Channel switch | ID after a battery change | Status    |
-|-------------------------------------------------------------|-----------------------------------|-------------------------------------------------|----------------|---------------------------|-----------|
-| DS18B20                                                     | Wired, temperature                | 1-Wire                                          | Not needed     | Stays the same            | Supported |
-| Auriol 4-LD5210                                             | 433 MHz, temperature and humidity | [Auriol](../README.md#auriol-4-ld5210-protocol) | 1-2-3          | Stays the same            | Supported |
-| [Suomen Lämpömittari 7350](#suomen-lämpömittari-7350)       | 433 MHz, temperature              | [Rubicson](../README.md#rubicson-protocol)      | None           | **Changes**               | Supported |
-| [Biltema 84-0820](#biltema-84-0820)                         | 433 MHz, temperature and humidity | [Prologue](../README.md#prologue-protocol)      | 1-2-3          | Often changes             | Supported |
-| [Biltema 84-0871](#biltema-84-0871)                         | 433 MHz, temperature and humidity | [Prologue](../README.md#prologue-protocol)      | 1-2-3          | Often changes             | Supported |
-| [Biltema 84-0807](#biltema-84-0807)                         | 433 MHz, temperature and humidity | [GT-WT-03](../README.md#gt-wt-03-protocol)      | 1-2-3          | Stays the same            | Supported |
-| [MTX Basic 86-01355 (Motonet)](#mtx-basic-86-01355-motonet) | 433 MHz, temperature              | [Rubicson](../README.md#rubicson-protocol)      | None           | **Changes**               | Supported |
-| [Bright 021295 (Jula)](#bright-021295-jula)                 | 433 MHz, temperature              | [Rubicson](../README.md#rubicson-protocol)      | None           | **Changes**               | Supported |
-| [Horisont 193002 (Rusta)](#horisont-193002-rusta)           | 433 MHz, temperature              | [Rubicson](../README.md#rubicson-protocol)      | None           | **Changes**               | Supported |
-| [Horisont 193006 (Rusta)](#horisont-193006-rusta)           | 433 MHz, temperature and humidity | [Emax](../README.md#emax-protocol)              | 1-2-3          | Changes                   | Supported |
-| [Clas Ohlson 36-9236](#clas-ohlson-36-9236)                 | 433 MHz, temperature and humidity | [Nexus](../README.md#nexus-protocol)            | 1-2-3          | Changes                   | Supported |
-| [Clas Ohlson 36-6720](#clas-ohlson-36-6720)                 | 433 MHz, temperature              | [Bresser](../README.md#bresser-protocol)        | None           | Stays the same            | Supported |
+| Device                                                      | Type                              | Protocol                                        | Channel switch | ID after a battery change |
+|-------------------------------------------------------------|-----------------------------------|-------------------------------------------------|----------------|---------------------------|
+| DS18B20                                                     | Wired, temperature                | 1-Wire                                          | N/A            | Stays the same            |
+| Auriol 4-LD5210                                             | 433 MHz, temperature and humidity | [Auriol](../README.md#auriol-4-ld5210-protocol) | 1-2-3          | Stays the same            |
+| [Suomen Lämpömittari 7350](#suomen-lämpömittari-7350)       | 433 MHz, temperature              | [Rubicson](../README.md#rubicson-protocol)      | None           | **Changes**               |
+| [Biltema 84-0820](#biltema-84-0820)                         | 433 MHz, temperature and humidity | [Prologue](../README.md#prologue-protocol)      | 1-2-3          | Often changes             |
+| [Biltema 84-0871](#biltema-84-0871)                         | 433 MHz, temperature and humidity | [Prologue](../README.md#prologue-protocol)      | 1-2-3          | Often changes             |
+| [Biltema 84-0807](#biltema-84-0807)                         | 433 MHz, temperature and humidity | [GT-WT-03](../README.md#gt-wt-03-protocol)      | 1-2-3          | Stays the same            |
+| [MTX Basic 86-01355 (Motonet)](#mtx-basic-86-01355-motonet) | 433 MHz, temperature              | [Rubicson](../README.md#rubicson-protocol)      | None           | **Changes**               |
+| [Bright 021295 (Jula)](#bright-021295-jula)                 | 433 MHz, temperature              | [Rubicson](../README.md#rubicson-protocol)      | None           | **Changes**               |
+| [Horisont 193002 (Rusta)](#horisont-193002-rusta)           | 433 MHz, temperature              | [Rubicson](../README.md#rubicson-protocol)      | None           | **Changes**               |
+| [Horisont 193006 (Rusta)](#horisont-193006-rusta)           | 433 MHz, temperature and humidity | [Emax](../README.md#emax-protocol)              | 1-2-3          | Changes                   |
+| [Clas Ohlson 36-9236](#clas-ohlson-36-9236)                 | 433 MHz, temperature and humidity | [Nexus](../README.md#nexus-protocol)            | 1-2-3          | Changes                   |
+| [Clas Ohlson 36-6720](#clas-ohlson-36-6720)                 | 433 MHz, temperature              | [Bresser](../README.md#bresser-protocol)        | None           | Stays the same            |
 
 Wiring of the DS18B20 and the radio, and the radio protocols, are in the [README](../README.md).
 
@@ -24,7 +24,7 @@ its batteries are replaced:
 
 | Device                   | Channel switch | ID after a battery change | List it as      | How many |
 |--------------------------|----------------|---------------------------|-----------------|----------|
-| DS18B20                  | Not needed     | Stays the same            | Not needed      | Any      |
+| DS18B20                  | N/A            | Stays the same            | Not needed      | Any      |
 | Auriol 4-LD5210          | 1-2-3          | Stays the same            | `auriol-8B`     | Any      |
 | Biltema 84-0807          | 1-2-3          | Stays the same            | `gtwt03-1-59`   | Any      |
 | Clas Ohlson 36-6720      | None           | Stays the same            | `bresser-1-47`  | Any      |
