@@ -16,6 +16,10 @@ Temperatures from wired and wireless sensors, on an ESP32-C3 or ESP32:
 The devices, with pictures, are in [Supported hardware](docs/supported-hardware.md), and so is
 [which ones to choose](docs/supported-hardware.md#using-several-sensors) if you want several.
 
+A 3D-printed case for the ESP32-C3 board and the radio is in [case](case): the [base](case/Base.stl) and the [lid](case/Lid.stl)
+to print, and the [design](case/esp32temp_case_v9.mitcad) for Mitcad. The two parts snap together. Turn the
+lid over for printing, so that its flat outside is down.
+
 Wired and wireless sensors are both optional. Readings are available on a web page, over a REST API, by MQTT (plain or TLS 1.3) with Home Assistant
 discovery, and over the ESPHome native API.
 
@@ -384,4 +388,5 @@ lengths are printed as rejected.
 | `src/device/esphome.rs`       | ESPHome connections                                        |
 | `src/device/update.rs`        | Firmware updates over the network                          |
 | `src/device/panel.rs`         | LED and BOOT button                                        |
+| `case/`                       | The 3D-printed case                                        |
 | `web/`                        | The web page, compressed into the firmware                 |
