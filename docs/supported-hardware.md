@@ -24,12 +24,12 @@ These have a permanent ID, a channel switch or both, so each keeps its name, top
 | Device                   | Channel switch | ID after a battery change | List it as      | How many |
 |--------------------------|----------------|---------------------------|-----------------|----------|
 | DS18B20                  | Not needed     | Stays the same            | Not needed      | Any      |
-| Auriol 4-LD5210          | 1-3            | Stays the same            | `auriol-8B`     | Any      |
-| Biltema 84-0807          | 1-3            | Stays the same            | `gtwt03-1-59`   | Any      |
+| Auriol 4-LD5210          | 1-2-3          | Stays the same            | `auriol-8B`     | Any      |
+| Biltema 84-0807          | 1-2-3          | Stays the same            | `gtwt03-1-59`   | Any      |
 | Clas Ohlson 36-6720      | None           | Stays the same            | `bresser-1-47`  | Any      |
-| Biltema 84-0820, 84-0871 | 1-3            | Often changes             | `prologue-1-XX` | 3 in all |
-| Horisont 193006 (Rusta)  | 1-3            | Changes                   | `emax-1-XX`     | 3        |
-| Clas Ohlson 36-9236      | 1-3            | Changes                   | `nexus-1-XX`    | 3        |
+| Biltema 84-0820, 84-0871 | 1-2-3          | Often changes             | `prologue-1-XX` | 3 in all |
+| Horisont 193006 (Rusta)  | 1-2-3          | Changes                   | `emax-1-XX`     | 3        |
+| Clas Ohlson 36-9236      | 1-2-3          | Changes                   | `nexus-1-XX`    | 3        |
 
 With a permanent ID, list each sensor by its own. The others are told apart by their channel: `XX` stands for whichever one is
 on it, so give each its own. The channels are shared by all sensors of the same protocol, but not with those of another. A
@@ -101,7 +101,7 @@ List it as `prologue-1-XX` to accept whichever one is on channel 1.
 | Range                       | At most 30 m                                      |
 | Batteries                   | 2 x AAA, not included                             |
 | Size                        | 64 x 64 x 20 mm                                   |
-| Controls                    | Channel switch 1-3, TX and RESET buttons, behind the battery cover |
+| Controls                    | Channel switch 1-2-3, TX and RESET buttons, behind the battery cover |
 | Batch                       | 22/08                                             |
 
 | <a href="hardware/biltema-84-0820-package.jpg"><img src="hardware/biltema-84-0820-package.jpg" height="200" alt="Package"></a> | <a href="hardware/biltema-84-0820-package-back.jpg"><img src="hardware/biltema-84-0820-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/biltema-84-0820-back.jpg"><img src="hardware/biltema-84-0820-back.jpg" height="200" alt="Back"></a> | <a href="hardware/biltema-84-0820-battery-compartment.jpg"><img src="hardware/biltema-84-0820-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> |
@@ -151,7 +151,7 @@ List it as `gtwt03-1-XX` to accept whichever one is on channel 1.
 | Frequency                   | 433 MHz, less than -5 dBm                         |
 | Range                       | At most 50 m in the open                          |
 | Batteries                   | 2 x AAA, not included                             |
-| Controls                    | Channel switch 1-3, TX and C/F buttons, behind the battery cover with two screws |
+| Controls                    | Channel switch 1-2-3, TX and C/F buttons, behind the battery cover with two screws |
 | Batch                       | 24/19                                             |
 
 | <a href="hardware/biltema-84-0807-front.jpg"><img src="hardware/biltema-84-0807-front.jpg" height="200" alt="Front"></a> | <a href="hardware/biltema-84-0807-back.jpg"><img src="hardware/biltema-84-0807-back.jpg" height="200" alt="Back"></a> | <a href="hardware/biltema-84-0807-battery-compartment.jpg"><img src="hardware/biltema-84-0807-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> | <a href="hardware/biltema-84-0807-package.jpg"><img src="hardware/biltema-84-0807-package.jpg" height="200" alt="Package"></a> | <a href="hardware/biltema-84-0807-package-back.jpg"><img src="hardware/biltema-84-0807-package-back.jpg" height="200" alt="Back of the package"></a> |
@@ -273,7 +273,7 @@ both kinds.
 | Frequency                   | 433.92 MHz                                        |
 | Range                       | At most 100 m                                     |
 | Batteries                   | 2 x AA, not included                              |
-| Controls                    | Channel switch 1-3, TX and °C/°F buttons, in the battery compartment |
+| Controls                    | Channel switch 1-2-3, TX and °C/°F buttons, in the battery compartment |
 | Weather station             | Takes up to three of these                        |
 
 | <a href="hardware/horisont-193006-display.jpg"><img src="hardware/horisont-193006-display.jpg" height="200" alt="Display"></a> | <a href="hardware/horisont-193006-front.jpg"><img src="hardware/horisont-193006-front.jpg" height="200" alt="Front"></a> | <a href="hardware/horisont-193006-back.jpg"><img src="hardware/horisont-193006-back.jpg" height="200" alt="Back"></a> | <a href="hardware/horisont-193006-battery-compartment.jpg"><img src="hardware/horisont-193006-battery-compartment.jpg" height="200" alt="Buttons and channel switch"></a> | <a href="hardware/horisont-193006-package.jpg"><img src="hardware/horisont-193006-package.jpg" height="200" alt="Package"></a> | <a href="hardware/horisont-193006-package-back.jpg"><img src="hardware/horisont-193006-package-back.jpg" height="200" alt="Back of the package"></a> |
@@ -300,7 +300,7 @@ It uses the [Nexus protocol](../README.md#nexus-protocol), so its ID is written 
 |-----------------------------|---------------------------------------------------|
 | Measures                    | Temperature and humidity                          |
 | Batteries                   | 2 x AAA, not included                             |
-| Controls                    | Channel switch 1-3 in the battery compartment     |
+| Controls                    | Channel switch 1-2-3 in the battery compartment   |
 | Batch                       | 24091281582                                       |
 | EAN                         | 7393173400085                                     |
 
