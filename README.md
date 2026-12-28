@@ -123,9 +123,11 @@ A short press of the button restarts into the setup network with the settings ke
 If the page does not open there, the Wi-Fi password may be wrong. Press the button to open the setup network again. It then
 shows all settings and needs the admin token.
 
-**Passwords** are shown as dots, and the eye button shows them. The page fetches the Wi-Fi and MQTT passwords only when it is
-pressed, because nothing the web page sends is encrypted, the admin token included. Of the token the device stores only a
-SHA-256 hash, so the page can show it only because it was unlocked with it.
+**The Wi-Fi and MQTT passwords** are shown as dots, and the eye button shows them. The page fetches them only when it is
+pressed, because nothing the web page sends is encrypted, the admin token included.
+
+**The admin token** cannot be shown, as the device stores only a SHA-256 hash of it. Its field in Settings is for a new one, and
+the eye button shows what you type there. Left empty, the token stays the same.
 
 Settings can also be sent over USB serial as one line of JSON, in the form `PATCH /api/v1/settings` takes. No token is
 needed there.

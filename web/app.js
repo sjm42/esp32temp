@@ -359,9 +359,8 @@ function setEye(input, open) {
 async function pressEye(input) {
   const open = input.type === "password";
   if (open && input.dataset.stored && input.value === STAND_IN) {
-    // The device has only a hash of the token, but this page was unlocked with it.
     const [group, name] = input.id.split("_");
-    const value = input.id === "admin_token" ? token : (await api("settings/secrets"))[group][name];
+    const value = (await api("settings/secrets"))[group][name];
     // Unless something was typed meanwhile.
     if (input.value === STAND_IN) input.value = value;
   }
@@ -417,7 +416,8 @@ async function loadSettings() {
   el("hostname").value = loaded.hostname;
   el("hostname").placeholder = status?.hostname ?? "";
   el("ntp").value = loaded.ntp;
-  showStored(el("admin_token"), loaded.admin_token_set);
+  // Always empty: the device has only a hash of the token, and this field is for a new one.
+  showStored(el("admin_token"), false);
   // Without a token, nothing could be changed once the device has joined the network.
   el("admin_token").required = isFirst() && !loaded.admin_token_set;
   el("wifi_ssid").required = isFirst();
@@ -456,7 +456,7 @@ async function saveSettings() {
     const password = el(`${group}_password`);
     if (!password.dataset.stored) patch[group].password = password.value;
   }
-  const newToken = el("admin_token").dataset.stored ? "" : el("admin_token").value;
+  const newToken = el("admin_token").value;
   if (newToken) patch.admin_token = newToken;
   if (patch.radio && !patch.accept_any && !patch.sensors.some((sensor) => sensor.id.includes("-"))
     && !confirm("Only named wireless sensors would be accepted, and none is named. Save anyway?")) return;
