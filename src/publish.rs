@@ -76,30 +76,30 @@ impl Topics<'_> {
         format!("{}/uptime", self.root)
     }
 
-    /// The same topic for wired sensors as in versions 1 and 2.
-    pub fn state(&self, id: SensorId) -> String {
-        format!("{}/{id}", self.root)
+    /// The same topic for unnamed wired sensors as in versions 1 and 2.
+    pub fn state(&self, key: &str) -> String {
+        format!("{}/{key}", self.root)
     }
 
-    pub fn availability(&self, id: SensorId) -> String {
-        format!("{}/{id}/availability", self.root)
+    pub fn availability(&self, key: &str) -> String {
+        format!("{}/{key}/availability", self.root)
     }
 
-    fn unique(&self, id: SensorId) -> String {
-        format!("esp32temp_{}_{id}", self.device)
+    fn unique(&self, key: &str) -> String {
+        format!("esp32temp_{}_{key}", self.device)
     }
 
-    fn discovery(&self, component: &str, id: SensorId, key: &str) -> String {
-        format!("{DISCOVERY_PREFIX}/{component}/{}/{key}/config", self.unique(id))
+    fn discovery(&self, component: &str, key: &str, field: &str) -> String {
+        format!("{DISCOVERY_PREFIX}/{component}/{}/{field}/config", self.unique(key))
     }
 
     /// All messages for a sensor, to be sent retained when they change.
     pub fn messages(&self, sensor: &Published, discovery: bool) -> Vec<Message> {
-        let id = sensor.id;
+        let key = &sensor.key;
         let mut out = Vec::new();
         if discovery {
-            out.extend(entities(id).map(|entity| Message {
-                topic: self.discovery(entity.0, id, entity.1),
+            out.extend(entities(sensor.id).map(|entity| Message {
+                topic: self.discovery(entity.0, key, entity.1),
                 payload: self.discovery_config(sensor, entity).to_string(),
             }));
         }
@@ -110,42 +110,47 @@ impl Topics<'_> {
             }
             state["last_heard"] = s.utc.map(rfc3339).into();
             out.push(Message {
-                topic: self.state(id),
+                topic: self.state(key),
                 payload: state.to_string(),
             });
         }
         out.push(Message {
-            topic: self.availability(id),
+            topic: self.availability(key),
             payload: if sensor.online { "online" } else { "offline" }.into(),
         });
         out
     }
 
-    /// Removes everything retained for a sensor.
-    pub fn removal(&self, id: SensorId) -> Vec<Message> {
-        let discovery = entities(id).map(|e| self.discovery(e.0, id, e.1));
-        discovery
-            .chain([self.state(id), self.availability(id)])
-            .map(|topic| Message {
-                topic,
-                payload: String::new(),
-            })
-            .collect()
+    /// Removes what is retained for a sensor, but not what `successor`, now known by the same key, sends too.
+    pub fn removal(&self, key: &str, id: SensorId, successor: Option<SensorId>) -> Vec<Message> {
+        let kept = |e: &Entity| successor.is_some_and(|new| entities(new).any(|other| other.1 == e.1));
+        let mut topics: Vec<_> = entities(id)
+            .filter(|e| !kept(e))
+            .map(|e| self.discovery(e.0, key, e.1))
+            .collect();
+        if successor.is_none() {
+            topics.extend([self.state(key), self.availability(key)]);
+        }
+        let empty = |topic| Message {
+            topic,
+            payload: String::new(),
+        };
+        topics.into_iter().map(empty).collect()
     }
 
     fn discovery_config(&self, sensor: &Published, entity: &Entity) -> Value {
-        let (component, key, name, class, unit, state_class, diagnostic) = *entity;
-        let unique = self.unique(sensor.id);
+        let (component, field, name, class, unit, state_class, diagnostic) = *entity;
+        let unique = self.unique(&sensor.key);
         let (manufacturer, model) = sensor.id.product();
         let mut config = json!({
             "name": name,
-            "unique_id": format!("{unique}_{key}"),
+            "unique_id": format!("{unique}_{field}"),
             "device_class": class,
-            "state_topic": self.state(sensor.id),
+            "state_topic": self.state(&sensor.key),
             "value_template": if component == "binary_sensor" {
-                format!("{{{{ 'ON' if value_json.{key} else 'OFF' }}}}")
+                format!("{{{{ 'ON' if value_json.{field} else 'OFF' }}}}")
             } else {
-                format!("{{{{ value_json.{key} }}}}")
+                format!("{{{{ value_json.{field} }}}}")
             },
             "device": {
                 "identifiers": [unique],
@@ -157,14 +162,14 @@ impl Topics<'_> {
         });
         // The time last heard stays of interest once the sensor is silent.
         let mut availability = vec![json!({ "topic": self.status() })];
-        if key != "last_heard" {
-            availability.push(json!({ "topic": self.availability(sensor.id) }));
+        if field != "last_heard" {
+            availability.push(json!({ "topic": self.availability(&sensor.key) }));
         }
         config["availability"] = availability.into();
         config["availability_mode"] = "all".into();
-        for (field, value) in [("unit_of_measurement", unit), ("state_class", state_class)] {
+        for (name, value) in [("unit_of_measurement", unit), ("state_class", state_class)] {
             if !value.is_empty() {
-                config[field] = value.into();
+                config[name] = value.into();
             }
         }
         if diagnostic {
@@ -258,7 +263,7 @@ mod tests {
         assert_eq!(state, json!({"temperature": 21.06, "last_heard": null}));
         let config: Value = serde_json::from_str(&messages[0].payload).unwrap();
         assert_eq!(config["device"]["model"], "DS18B20");
-        assert_eq!(TOPICS.removal(WIRED).len(), 4);
+        assert_eq!(TOPICS.removal("boiler", WIRED, None).len(), 4);
     }
 
     #[test]
@@ -276,16 +281,50 @@ mod tests {
                    "last_heard": "2026-12-24T23:59:59Z"})
         );
         let topics: Vec<_> = messages.into_iter().map(|m| m.topic).collect();
-        let removed = TOPICS.removal("rubicson-FB".parse().unwrap());
+        let removed = TOPICS.removal("rubicson-FB", "rubicson-FB".parse().unwrap(), None);
         assert!(removed.iter().map(|m| &m.topic).eq(&topics));
     }
 
     #[test]
     fn removal_covers_every_message() {
         let mut sent: Vec<_> = TOPICS.messages(&heard(), true).into_iter().map(|m| m.topic).collect();
-        let mut removed: Vec<_> = TOPICS.removal(radio(0x8B)).into_iter().map(|m| m.topic).collect();
+        let mut removed: Vec<_> = TOPICS
+            .removal("auriol-8B", radio(0x8B), None)
+            .into_iter()
+            .map(|m| m.topic)
+            .collect();
         sent.sort();
         removed.sort();
         assert_eq!(sent, removed);
+    }
+
+    /// Batteries, model or protocol may change: the topics and entities belong to the name.
+    #[test]
+    fn a_replaced_sensor_keeps_its_topics() {
+        let mut r = Registry::default();
+        r.record(reception(0x8B, 10)).unwrap();
+        r.record(rubicson(11)).unwrap();
+        let topics = |id: &str| -> Vec<_> {
+            let mut s = Settings::default();
+            s.sensors = serde_json::from_value(json!([{"id": id, "name": "Jääkaappi"}])).unwrap();
+            let messages = TOPICS.messages(&r.published(&s, 20)[0], true);
+            messages.into_iter().map(|m| m.topic).collect()
+        };
+        let (old, new) = (topics("auriol-8B"), topics("rubicson-FB"));
+        assert_eq!(new[4], "esp32temp/jaakaappi");
+        assert_eq!(
+            new[0],
+            "homeassistant/sensor/esp32temp_47b504_jaakaappi/temperature/config"
+        );
+        let rubicson: SensorId = "rubicson-FB".parse().unwrap();
+        let removed = TOPICS.removal("jaakaappi", radio(0x8B), Some(rubicson));
+        let removed: Vec<_> = removed.into_iter().map(|m| m.topic).collect();
+        assert_eq!(
+            removed,
+            ["homeassistant/sensor/esp32temp_47b504_jaakaappi/humidity/config"]
+        );
+        let left: Vec<_> = old.into_iter().filter(|topic| !removed.contains(topic)).collect();
+        assert_eq!(left, new);
+        assert!(TOPICS.removal("jaakaappi", rubicson, Some(radio(0x8B))).is_empty());
     }
 }

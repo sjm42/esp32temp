@@ -194,6 +194,11 @@ function heardRow(item) {
       add(reading.any_id, byChannel ? `Add whichever is on channel ${reading.channel}` : "Add whichever of this type is on");
     }
     add(reading.id, reading.any_id ? "Add this ID only" : "Add this sensor");
+    if (item.replaces) {
+      const button = make("button", { type: "button", textContent: "Replace a sensor…" });
+      button.addEventListener("click", handle(() => askReplace(reading)));
+      buttons.append(button);
+    }
     row.append(buttons);
   }
   return row;
@@ -222,8 +227,9 @@ function drawHeard() {
     // The buttons belong to the latest packet of a sensor only.
     const addable = Boolean(id && !item.listed && !seen.has(id) && status?.admin);
     seen.add(id);
-    const key = JSON.stringify([rest, addable]);
-    const row = heardRows.get(key) ?? heardRow({ ...rest, addable });
+    const replaces = addable && status.named > 0;
+    const key = JSON.stringify([rest, addable, replaces]);
+    const row = heardRows.get(key) ?? heardRow({ ...rest, addable, replaces });
     row.querySelector(".age").textContent = lasting(age_s);
     rows.set(key, row);
   }
@@ -268,6 +274,42 @@ async function addHeard(id) {
   await api("settings", "PATCH", { sensors: [...sensors, { id, name }] });
   notify(`${name} is added` + (status.accept_any ? ". Any other sensor is still accepted too; see Settings." : "."));
   await showNames();
+}
+
+/** Another sensor, or the same one with an ID that changed with its batteries, for one that has a name. */
+async function askReplace(reading) {
+  const { sensors: named } = await api("settings");
+  const { sensors } = await api("sensors");
+  const age = (id) => sensors.find((sensor) => sensor.id === id)?.age_s ?? Infinity;
+  // The one to replace has probably been silent for the longest time.
+  const silentFirst = [...named].sort((a, b) => age(b.id) === age(a.id) ? 0 : age(b.id) - age(a.id));
+  el("replaceOld").replaceChildren(...silentFirst.map(({ id, name }) => make("option", {
+    value: id, textContent: `${name} (${id}, ${age(id) === Infinity ? "not heard since the start" : `heard ${lasting(age(id))} ago`})`,
+  })));
+  el("replaceNew").textContent = `The new one is ${reading.id}, now at ${degrees(reading.temperature)}.`;
+  el("replaceIds").hidden = !reading.any_id;
+  el("replaceThis").nextElementSibling.textContent = `Only this one, ${reading.id}`;
+  const byChannel = reading.any_id?.split("-").length > 2;
+  el("replaceAny").nextElementSibling.textContent = (byChannel ? `Whichever is on channel ${reading.channel}, ` : "Whichever of this type is on, ") + reading.any_id;
+  const suggest = () => { el(reading.any_id && el("replaceOld").value.endsWith("-XX") ? "replaceAny" : "replaceThis").checked = true; };
+  suggest();
+  el("replaceOld").onchange = suggest;
+  const dialog = el("replace");
+  dialog.returnValue = "";
+  dialog.onclose = handle(async () => {
+    if (dialog.returnValue !== "replace") return;
+    const old = el("replaceOld").value;
+    const id = el("replaceAny").checked ? reading.any_id : reading.id;
+    // The list may have changed meanwhile.
+    const { sensors } = await api("settings");
+    const place = sensors.find((sensor) => sensor.id === old);
+    if (!place) throw new Error(`${old} is no longer in the list`);
+    place.id = id;
+    await api("settings", "PATCH", { sensors });
+    notify(`${place.name} is now ${id}.`);
+    await showNames();
+  });
+  dialog.showModal();
 }
 
 function sensorRow({ id = "", name = "" } = {}) {
@@ -316,7 +358,7 @@ async function loadSettings() {
 }
 
 function showTopic() {
-  el("topicExample").textContent = `${el("mqtt_topic").value}/auriol-8B`;
+  el("topicExample").textContent = `${el("mqtt_topic").value}/freezer`;
 }
 
 function showVerify() {

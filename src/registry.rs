@@ -57,6 +57,8 @@ pub struct Sensor {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Published {
     pub id: SensorId,
+    /// What it is called in MQTT and ESPHome: by its name in the settings, otherwise by its ID.
+    pub key: String,
     pub name: String,
     pub online: bool,
     pub age_s: Option<u64>,
@@ -197,7 +199,7 @@ impl Registry {
     /// any is accepted. Names always come from the settings.
     pub fn published(&self, settings: &Settings, now_s: u64) -> Vec<Published> {
         let all = || self.wired.iter().chain(&self.radio);
-        let entry = |id: SensorId, name: Option<&str>| {
+        let entry = |id: SensorId, named: Option<(&str, String)>| {
             // One listed by itself is not also the one that `XX` stands for.
             let sensor = all()
                 .find(|s| s.id == id || id.covers(s.id) && !settings.sensors.iter().any(|other| other.id == s.id))
@@ -208,15 +210,19 @@ impl Registry {
             } else {
                 OFFLINE_AFTER_S
             };
+            let (name, key) =
+                named.map_or_else(|| (default_name(id), id.to_string()), |(name, key)| (name.into(), key));
             Published {
                 id,
-                name: name.map_or_else(|| default_name(id), Into::into),
+                key,
+                name,
                 online: age_s.is_some_and(|age| age <= limit),
                 age_s,
                 sensor,
             }
         };
-        let mut out: Vec<_> = settings.sensors.iter().map(|s| entry(s.id, Some(&s.name))).collect();
+        let named = settings.sensors.iter().zip(settings.keys());
+        let mut out: Vec<_> = named.map(|(s, key)| entry(s.id, Some((&s.name, key)))).collect();
         let listed = |id| settings.sensors.iter().any(|s| s.id.covers(id));
         let mut others: Vec<_> = all().map(|s| s.id).collect();
         others.retain(|id| (id.wired() || settings.accept_any) && !listed(*id));

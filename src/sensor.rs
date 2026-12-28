@@ -41,7 +41,7 @@ impl Model {
         Self::Emax,
     ];
 
-    /// Part of the sensor's ID, its MQTT topic and its name in Home Assistant, so it must never change.
+    /// Part of the sensor's ID, which is in the settings and, without a name, in MQTT topics. So it must never change.
     pub fn tag(self) -> &'static str {
         match self {
             Self::Auriol => "auriol",

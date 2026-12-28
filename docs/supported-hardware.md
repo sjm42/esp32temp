@@ -19,8 +19,8 @@ Wiring of the DS18B20 and the radio, and the radio protocols, are in the [README
 
 ## Using several sensors
 
-The more co-operative ones have a permanent ID, a channel switch or both. Each of them keeps its name, topics and history when
-its batteries are replaced:
+The more co-operative ones have a permanent ID, a channel switch or both. After a battery change, there is nothing to do for
+them:
 
 | Device                   | Channel switch | ID after a battery change | List it as      | How many |
 |--------------------------|----------------|---------------------------|-----------------|----------|
@@ -40,8 +40,9 @@ neighbour's sensor on the same channel would be mixed up with yours.
 > **These choose another ID at every start, and have no channel switch:** Bright 021295 (Jula), Horisont 193002 (Rusta),
 > MTX Basic 86-01355 (Motonet) and Suomen Lämpömittari 7350.
 >
-> One of them works well, listed as `rubicson-XX`. With more, the others have to be listed by their IDs, and those changed in the
-> settings after each battery change. All four count together, as they use the same protocol.
+> One of them works well, listed as `rubicson-XX`. With more, the others have to be listed by their IDs, and
+> [replaced on the Listen page](../README.md#replacing-a-sensor) after each battery change. They keep their names and history
+> then. All four count together, as they use the same protocol.
 >
 > Their own displays can also lose the sensor then. Taking the batteries out of the display for a moment helped with the
 > Horisont 193002.

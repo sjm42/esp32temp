@@ -118,12 +118,18 @@ fn entities(view: &View) -> Vec<(Entity, State)> {
         let number = |v: Option<f32>| v.map_or(State::Missing, State::Number);
         let temperature = number(latest.map(|s| s.measured.celsius() as f32));
         // Home Assistant knows an entity by its object ID.
-        let id = p.id.to_string().to_lowercase().replace('-', "_");
+        let id = p.key.to_lowercase().replace('-', "_");
+        let object = |suffix: &str| format!("{id}_{suffix}");
         let class = "temperature";
         if p.id.wired() {
-            // As in versions 1 and 2.
+            let named = p.key != p.id.to_string();
             add(
-                format!("temperature_{id}"),
+                // Unnamed as in versions 1 and 2. With a name, any other sensor can take its place.
+                if named {
+                    object(class)
+                } else {
+                    format!("temperature_{id}")
+                },
                 class,
                 class,
                 Some(("°C", 2)),
@@ -132,7 +138,6 @@ fn entities(view: &View) -> Vec<(Entity, State)> {
             );
             continue;
         }
-        let object = |suffix: &str| format!("{id}_{suffix}");
         let humidity = number(latest.and_then(|s| s.measured.humidity).map(f32::from));
         let signal = number(latest.and_then(|s| match s.link {
             Link::Radio { dbm, .. } => Some(f32::from(dbm)),
@@ -451,6 +456,20 @@ mod tests {
         let (entity, state) = entities(&view(&r, 20)).remove(0);
         assert_eq!(entity.object_id, "temperature_281cb801000000a2");
         assert_eq!(state, State::Number(21.06));
+    }
+
+    #[test]
+    fn a_named_sensor_keeps_its_entity_when_replaced() {
+        let mut r = Registry::default();
+        r.record(reception(0x8B, 10)).unwrap();
+        r.record_wired(WIRED, 4, 2106, 10, None);
+        for id in [WIRED.to_string().as_str(), "auriol-8B", "rubicson-XX"] {
+            let mut v = view(&r, 20);
+            let mut s = Settings::default();
+            s.sensors = serde_json::from_value(serde_json::json!([{"id": id, "name": "Boiler"}])).unwrap();
+            v.sensors = r.published(&s, 20);
+            assert_eq!(entities(&v)[0].0.object_id, "boiler_temperature");
+        }
     }
 
     #[test]

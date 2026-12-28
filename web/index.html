@@ -9,6 +9,23 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
+  <dialog id="replace" aria-labelledby="replaceTitle">
+    <form method="dialog" id="replaceForm">
+      <h2 id="replaceTitle">Replace a sensor</h2>
+      <p id="replaceNew"></p>
+      <label>Which one does it replace?<select id="replaceOld"></select></label>
+      <div id="replaceIds">
+        <label class="choice"><input type="radio" name="replaceId" id="replaceThis"> <span></span></label>
+        <label class="choice"><input type="radio" name="replaceId" id="replaceAny"> <span></span></label>
+      </div>
+      <p class="hint">It takes over the name, and with it the MQTT topic and the history in Home Assistant.</p>
+      <div class="row">
+        <button type="submit" class="primary" value="replace">Replace</button>
+        <button type="submit" value="">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
   <div class="app">
     <header class="masthead">
       <a class="brand" href="/" data-tab-link="overview">
@@ -93,7 +110,9 @@
               <tbody id="sensorRows"></tbody>
             </table>
             <button type="button" id="addSensor">Add a sensor</button>
-            <p class="hint">The overview shows the ID of each sensor. The Listen page can add a wireless one for you.</p>
+            <p class="hint">The overview shows the ID of each sensor. The Listen page can add a wireless one for you, or put
+              it in the place of another. For a wired one, change the ID here and keep the name.</p>
+            <p class="hint">MQTT topics and the entities in Home Assistant follow the names. A new name makes new ones.</p>
           </article>
 
           <article class="panel">

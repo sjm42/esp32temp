@@ -14,7 +14,8 @@ others. It builds for the ESP32 too, but has not been tested on one yet.
   one CC1101 radio
 - Either kind works without the other
 - Temperature, and what else the sensor sends: humidity, battery state, channel. Signal strength and time last heard are added
-- Up to 24 named sensors. Their [names and history](#ids) can outlast a battery change, also with sensors that change their ID
+- Up to 24 named sensors. Their names, MQTT topics and history outlast a battery change, and even
+  [another model in the same place](#replacing-a-sensor)
 - Your own sensors only, or every one that is heard
 
 **Connections**
@@ -27,7 +28,8 @@ others. It builds for the ESP32 too, but has not been tested on one yet.
 **Web page**
 
 - Overview of all sensors, for computers and phones
-- Listen: everything the radio hears, live. A button there [adds a sensor](#adding-sensors)
+- Listen: everything the radio hears, live. Buttons there [add a sensor](#adding-sensors) or
+  [replace one](#replacing-a-sensor)
 - All settings, protected by an admin token. Nothing has to be compiled in
 
 **Operation**
@@ -140,7 +142,7 @@ those of the neighbours included. To have only your own:
 
 [Using several sensors](docs/supported-hardware.md#using-several-sensors) tells which sensors have a permanent ID or a channel
 switch. Names are changed, and sensors removed, under Names in Settings. The Overview has the sensors in the order of that list.
-Up to 24 can be named, and adding them needs no restart.
+Up to 24 can be named, and adding them needs no restart. [MQTT topics](#mqtt) follow the names, so each has to be different.
 
 <a href="docs/listen.png"><img src="docs/listen.png" width="600" alt="The Listen page, paused, with sensors of six types"></a>
 
@@ -162,11 +164,21 @@ closer to zero, the better. Around -80 only about half of the transmissions get 
 **Wired sensors** are found by themselves and always accepted. With several, warm one with your fingers to see which it is, and
 name it in Settings with the ID from the Overview.
 
+### Replacing a sensor
+
+When a sensor has another ID after a battery change, or another one takes its place:
+
+1. Open Listen, find the new one, and press **Replace a sensor…** under it.
+2. Choose the sensor that it replaces. The one silent for the longest time is suggested.
+
+The new one takes over the name, and with it the MQTT topic and the entities and history in Home Assistant. It can be of any
+model. If it does not measure humidity, only that entity is removed. For a wired sensor, change the ID under Names in Settings
+and keep the name.
+
 ### IDs
 
 The ID of a wired sensor is the 16 hex digits of its ROM code, starting with 28. That of a wireless one is its model and what it
-sends, together with its channel if that matters. `XX` stands for any ID, so that a sensor keeps its name, topics and history
-when its ID changes:
+sends, together with its channel if that matters. `XX` stands for any ID, so that a sensor stays the same one when its ID changes:
 
 | Protocol  | Written as      | With any ID     | After a battery change |
 |-----------|-----------------|-----------------|------------------------|
@@ -181,7 +193,7 @@ when its ID changes:
 - **With a channel,** as in `prologue-1-XX`, it is whichever Prologue sensor is on channel 1. Give each of your sensors its own
   channel. Moving a sensor to another channel changes its ID here.
 - **`rubicson-XX`** has no channel, as those sensors have no switch. It is the latest one heard that is not listed itself. That
-  serves one sensor well. With two, list the other as `rubicson-0A`, and change that when you replace its batteries.
+  serves one sensor well. With two, list the other as `rubicson-0A`, and [replace it](#replacing-a-sensor) after a battery change.
 - **A neighbour's sensor** on the same channel, or any Rubicson one, would be taken for yours. Except for Emax, there are only
   256 different IDs, so even a permanent one can be the same by chance.
 
@@ -220,11 +232,16 @@ All messages are retained. With the topic `esp32temp`:
 |------------------------------------|---------------------------------------------------------------------------|
 | `esp32temp/status`                 | `online` or `offline`: the device                                         |
 | `esp32temp/uptime`                 | JSON: `uptime` in seconds, once a minute                                  |
-| `esp32temp/auriol-8B`              | JSON: `temperature`, `humidity`, `battery_low`, `channel`, `rssi_dbm`, `last_heard` |
-| `esp32temp/281CB801000000A2`       | JSON: `temperature`, `last_heard`                                         |
+| `esp32temp/freezer`                | JSON: `temperature`, `humidity`, `battery_low`, `channel`, `rssi_dbm`, `last_heard` |
+| `esp32temp/281CB801000000A2`       | JSON: `temperature`, `last_heard`: a wired sensor without a name          |
 | `esp32temp/<sensor>/availability`  | `online` or `offline`: the sensor                                         |
 
-The topics and fields that version 2 had are the same.
+**The topic of a sensor is its name** in lower case, with `_` for spaces and other characters: Jääkaappi is `jaakaappi`, and
+Kids' room is `kids_room`. A renamed sensor therefore gets a new topic and new entities in Home Assistant, and the old ones are
+removed. A sensor without a name has its ID as the topic, such as `esp32temp/auriol-8B`. For wired ones these are the topics
+of version 2.
+
+Two boards that use the same broker need different topics, such as `esp32temp` and `esp32temp-dev`.
 
 `mqtts://` uses TLS 1.2 or 1.3. The broker's certificate is checked against the public certificate authorities, or against
 the PEM certificate in the settings: a private CA's, or the broker's own if it is self-signed. The certificate must name
@@ -235,7 +252,7 @@ then still encrypted, but anyone able to intercept it can pose as the broker and
 
 Add the ESPHome integration in Home Assistant with the device's address and port 6053. It is not encrypted. mDNS
 finds the device only from its own subnet. With MQTT discovery on as well, Home Assistant shows each sensor twice. The
-entities of wired sensors have the same IDs as in version 2.
+IDs of the entities follow the names like the MQTT topics do. Those of wired sensors without a name are the same as in version 2.
 
 ## Build, flash, test
 

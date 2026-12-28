@@ -128,7 +128,7 @@ h2 { font-size: 19px; }
 label { display: block; margin-bottom: 14px; font-size: 14px; font-weight: 650; }
 label.choice { font-size: 16px; font-weight: 500; }
 
-input, textarea, button {
+input, select, textarea, button {
   padding: 10px 13px;
   border: 1px solid var(--control-border);
   border-radius: 7px;
@@ -136,7 +136,7 @@ input, textarea, button {
   color: inherit;
   font: inherit;
 }
-input, textarea { display: block; width: 100%; margin-top: 5px; font-size: 16px; font-weight: 400; }
+input, select, textarea { display: block; width: 100%; margin-top: 5px; font-size: 16px; font-weight: 400; }
 input[type="checkbox"], input[type="radio"] { display: inline; width: auto; margin: 0 6px 0 0; accent-color: var(--accent); }
 textarea { resize: vertical; font: 13px/1.4 ui-monospace, monospace; }
 button { min-height: 44px; cursor: pointer; font-size: 15px; font-weight: 650; }
@@ -145,6 +145,9 @@ button.primary { border-color: var(--accent); background: var(--accent); color: 
 button.primary:hover { background: var(--accent-hover); }
 button:disabled { opacity: 0.55; cursor: default; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+dialog { width: min(480px, calc(100% - 28px)); padding: 22px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text); }
+dialog::backdrop { background: rgb(0 0 0 / 0.5); }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 0 16px; }
 #reset input { flex: 1; min-width: 160px; margin: 0; }

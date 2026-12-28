@@ -410,6 +410,7 @@ async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
         "setup": app.setup.load(Relaxed),
         "updating": app.updating.load(Relaxed),
         "accept_any": settings.accept_any,
+        "named": settings.sensors.len(),
         "radio": match (settings.radio, app.radio_found.load(Relaxed)) {
             (false, _) => "off",
             (true, false) => "not found",

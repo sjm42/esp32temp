@@ -1,7 +1,7 @@
 //! MQTT publisher, plain or over TLS.
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     ffi::CString,
     hash::{DefaultHasher, Hash, Hasher},
     sync::atomic::Ordering::Relaxed,
@@ -30,8 +30,8 @@ const HANDSHAKE: Duration = Duration::from_secs(3);
 
 pub fn run(app: &App) -> anyhow::Result<()> {
     let mut backoff = 1;
-    // Sensors with retained messages on the broker, kept across connections to remove those no longer passed on.
-    let mut announced = BTreeSet::new();
+    // Sensors with retained messages on the broker by their keys, kept across connections to remove those no longer passed on.
+    let mut announced = BTreeMap::new();
     let mut waiting = false;
     loop {
         sleep(TICK);
@@ -90,7 +90,7 @@ fn retain(client: &Client, topic: &str, payload: &str) -> anyhow::Result<()> {
 }
 
 /// One connection, until it ends. Returns why.
-fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<SensorId>) -> anyhow::Result<&'static str> {
+fn session(app: &App, m: &Mqtt, announced: &mut BTreeMap<String, SensorId>) -> anyhow::Result<&'static str> {
     let topics = Topics {
         root: &m.topic,
         device: &app.id,
@@ -138,6 +138,19 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<SensorId>) -> anyhow::R
     info!("MQTT: publishing to {} under {}{unchecked}", m.uri, m.topic);
     retain(&client, &status, "online")?;
 
+    // An earlier version, or this one before the sensor got its name, used the ID. What was sent since the start is in
+    // `announced`.
+    if announced.is_empty() {
+        for sensor in app.with_registry(|r, s| r.published(s, uptime_s())) {
+            let id = sensor.id.to_string();
+            if id != sensor.key {
+                for message in topics.removal(&id, sensor.id, None) {
+                    retain(&client, &message.topic, "")?;
+                }
+            }
+        }
+    }
+
     // Everything is sent once per connection, then what changes.
     // Topics and payloads as hashes: the messages of 24 sensors would need more memory than there is.
     let mut sent = BTreeMap::new();
@@ -160,8 +173,8 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<SensorId>) -> anyhow::R
         }
         if app.mqtt_changed.load(Relaxed) {
             // The new settings may use another broker or topic: leave nothing behind here.
-            for id in std::mem::take(announced) {
-                for message in topics.removal(id) {
+            for (key, id) in std::mem::take(announced) {
+                for message in topics.removal(&key, id, None) {
                     retain(&client, &message.topic, "")?;
                 }
             }
@@ -178,10 +191,12 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<SensorId>) -> anyhow::R
             payload: format!("{{ \"uptime\": {} }}", uptime_s() / 60 * 60),
         })?;
         let sensors = app.with_registry(|r, s| r.published(s, uptime_s()));
-        let current: BTreeSet<SensorId> = sensors.iter().map(|p| p.id).collect();
-        for id in announced.difference(&current) {
-            for message in topics.removal(*id) {
-                send(message)?;
+        let current: BTreeMap<String, SensorId> = sensors.iter().map(|p| (p.key.clone(), p.id)).collect();
+        for (key, id) in &*announced {
+            if current.get(key) != Some(id) {
+                for message in topics.removal(key, *id, current.get(key).copied()) {
+                    send(message)?;
+                }
             }
         }
         for sensor in &sensors {

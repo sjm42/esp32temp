@@ -7,8 +7,9 @@ chip. `web/` is the web page, gzip-compressed into the firmware by `build.rs`. T
 
 - Pins of each board are only in `src/device/board.rs`. ESP32-C3 and ESP32 are told apart by `target_arch`; there are no
   Cargo features.
-- A sensor's ID (`src/sensor.rs`) is part of MQTT topics and Home Assistant entities, so its written form must not change.
-  The same goes for the topics and ESPHome object IDs of wired sensors, which are those of version 2.
+- MQTT topics and Home Assistant entities follow a sensor's name (`NamedSensor::key`), so that another sensor can take its
+  place. Without a name they follow its ID (`src/sensor.rs`), whose written form must not change, as it is also in the
+  settings. For unnamed wired sensors they are those of version 2.
 - The internal pull-up of the 1-Wire pins stays on (`src/device/onewire.rs`), which the wrapper in esp-idf-hal cannot do.
 - RAM is the tight limit, not flash. See the comments in `sdkconfig.defaults` before changing it.
 

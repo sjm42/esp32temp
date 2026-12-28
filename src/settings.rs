@@ -78,6 +78,37 @@ pub struct NamedSensor {
     pub name: String,
 }
 
+/// What a name may not become: the device's own topics, and `wifi_signal` in ESPHome.
+const RESERVED: [&str; 3] = ["status", "uptime", "wifi"];
+
+impl NamedSensor {
+    /// The name as part of MQTT topics and of the IDs in Home Assistant, such as `jaakaappi` for Jääkaappi. None if nothing
+    /// is left of it.
+    pub fn key(&self) -> Option<String> {
+        let mut key = String::new();
+        for c in self.name.chars().flat_map(char::to_lowercase) {
+            match c {
+                'a'..='z' | '0'..='9' => key.push(c),
+                'à'..='å' => key.push('a'),
+                'è'..='ë' => key.push('e'),
+                'ì'..='ï' => key.push('i'),
+                'ò'..='ö' | 'ø' => key.push('o'),
+                'ù'..='ü' => key.push('u'),
+                'æ' => key.push_str("ae"),
+                'ß' => key.push_str("ss"),
+                'ç' => key.push('c'),
+                'ñ' => key.push('n'),
+                // An accent written as a character of its own.
+                '\u{300}'..='\u{36F}' => {}
+                _ if key.is_empty() || key.ends_with('_') => {}
+                _ => key.push('_'),
+            }
+        }
+        key.truncate(key.trim_end_matches('_').len());
+        (!key.is_empty()).then_some(key)
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -310,8 +341,36 @@ impl Settings {
                 self.sensors[..i].iter().all(|other| other.id != s.id),
                 &format!("Sensor {} is listed twice", s.id),
             )?;
+            if let Some(key) = s.key() {
+                check(
+                    !RESERVED.contains(&key.as_str()),
+                    &format!("A sensor cannot be named {}: the device uses that itself", s.name),
+                )?;
+                if let Some(other) = self.sensors[..i]
+                    .iter()
+                    .find(|other| other.key().as_ref() == Some(&key))
+                {
+                    return Err(format!(
+                        "{} and {} would share the MQTT topic {key}. Give each sensor its own name",
+                        other.name, s.name
+                    ));
+                }
+            }
         }
         Ok(())
+    }
+
+    /// What each listed sensor is called in MQTT and ESPHome: by its name, so that another sensor can take its place. By its ID
+    /// if the name cannot be used, as in settings from before names had to be unique.
+    pub fn keys(&self) -> Vec<String> {
+        let mut keys = Vec::<String>::with_capacity(self.sensors.len());
+        for s in &self.sensors {
+            let own = s
+                .key()
+                .filter(|key| !RESERVED.contains(&key.as_str()) && !keys.contains(key));
+            keys.push(own.unwrap_or_else(|| s.id.to_string()));
+        }
+        keys
     }
 
     pub fn effect(&self, new: &Self) -> Effect {
@@ -505,6 +564,41 @@ mod tests {
             let e = error(json.clone());
             assert!(e.contains(part), "{json}: {e}");
         }
+    }
+
+    #[test]
+    fn names_become_keys() {
+        let key = |name: &str| {
+            let id = radio(0x8B);
+            NamedSensor { id, name: name.into() }.key()
+        };
+        for (name, expected) in [
+            ("Freezer", "freezer"),
+            ("Jääkaappi", "jaakaappi"),
+            ("Ja\u{308}a\u{308}kaappi", "jaakaappi"),
+            ("ÅÄÖ", "aao"),
+            (" Kids' room / 2. floor! ", "kids_room_2_floor"),
+            ("a/#+$b", "a_b"),
+        ] {
+            assert_eq!(key(name).as_deref(), Some(expected));
+        }
+        assert_eq!(key("温度"), None);
+    }
+
+    #[test]
+    fn names_must_differ_as_keys() {
+        let two =
+            |a: &str, b: &str| json!({"sensors": [{"id": "auriol-8B", "name": a}, {"id": "auriol-12", "name": b}]});
+        assert!(error(two("Jääkaappi", "jaakaappi")).contains("share the MQTT topic jaakaappi"));
+        assert!(error(two("Uptime", "Cellar")).contains("cannot be named Uptime"));
+        // No letters to make a key of: the IDs are used.
+        let s = patch(&Settings::default(), two("温度", "湿度")).unwrap();
+        assert_eq!(s.keys(), ["auriol-8B", "auriol-12"]);
+        // Stored before names had to be unique.
+        let old: Settings = serde_json::from_value(two("Freezer", "Freezer")).unwrap();
+        assert_eq!(old.keys(), ["freezer", "auriol-12"]);
+        let old: Settings = serde_json::from_value(two("Status", "Cellar")).unwrap();
+        assert_eq!(old.keys(), ["auriol-8B", "cellar"]);
     }
 
     #[test]
