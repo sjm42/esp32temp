@@ -6,7 +6,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc,
-        atomic::{AtomicU32, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     },
     task::{Context, Poll},
     time::Duration,
@@ -20,7 +20,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use esp_idf_svc::{io::vfs::MountedEventfs, ota::EspOta};
+use esp_idf_svc::{hal::task::block_on, io::vfs::MountedEventfs, ota::EspOta};
 use esp_idf_sys as sys;
 use esp32temp::{registry::sensors_json, sensor::SensorId, settings::MAX_JSON};
 use http_body_util::BodyExt;
@@ -35,14 +35,14 @@ use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::Semaphore,
+    sync::{Semaphore, SemaphorePermit},
     time::{sleep, timeout},
 };
 
 use super::{
     app::{App, uptime_s, utc},
     board::MODEL,
-    esphome, logging, update,
+    crash, esphome, logging, update,
 };
 
 const MAX_CONNECTIONS: usize = 3;
@@ -102,6 +102,10 @@ pub fn run(app: Arc<App>) -> anyhow::Result<()> {
 async fn serve(app: Arc<App>) -> anyhow::Result<()> {
     let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 80))).await?;
     info!("HTTP server listening on port 80");
+    // Again, as those who read the log over the network missed the start.
+    if let Some(note) = crash::before() {
+        warn!("Before the restart: {note}");
+    }
     let router = router(app.clone());
     let mut http = http1::Builder::new();
     http.timer(TokioTimer::new())
@@ -161,6 +165,37 @@ pub fn others_done() -> bool {
     CONNECTIONS.available_permits() + 2 >= MAX_CONNECTIONS
 }
 
+/// Requests wait while this is set.
+static HOLD: AtomicBool = AtomicBool::new(false);
+
+/// Room for the MQTT client to connect. Together with web requests, its stack and TLS buffers left the memory in pieces too
+/// small for hyper, which restarted the device.
+pub struct Room(Option<SemaphorePermit<'static>>);
+
+impl Room {
+    /// Waits for the requests being served, and holds new ones.
+    pub fn new() -> Self {
+        HOLD.store(true, Relaxed);
+        // The listener has one permit.
+        Self(block_on(CONNECTIONS.acquire_many(MAX_CONNECTIONS as u32 - 1)).ok())
+    }
+
+    /// Lets one request at a time be served.
+    pub fn share(&mut self) {
+        if HOLD.swap(false, Relaxed)
+            && let Some(permits) = &mut self.0
+        {
+            drop(permits.split(MAX_CONNECTIONS - 2));
+        }
+    }
+}
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        HOLD.store(false, Relaxed);
+    }
+}
+
 /// Takes a valid request for the log from the connection. Any other is left there for the router, errors included.
 ///
 /// The log is sent without hyper, which would hold on to 20 KB of buffers for as long as someone reads.
@@ -218,7 +253,8 @@ async fn send_log(mut stream: TcpStream) -> std::io::Result<()> {
 /// Waits for memory if a TLS handshake or other requests use it now.
 async fn memory_available() -> bool {
     for _ in 0..50 {
-        if unsafe { sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_8BIT) } as usize >= MEMORY_RESERVE {
+        let block = unsafe { sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_8BIT) } as usize;
+        if block >= MEMORY_RESERVE && !HOLD.load(Relaxed) {
             return true;
         }
         sleep(Duration::from_millis(100)).await;

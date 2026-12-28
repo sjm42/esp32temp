@@ -15,6 +15,7 @@ use log::info;
 /// A TLS 1.3 handshake runs on this stack.
 const STACK: i32 = 12 * 1024;
 const AT_LEAST_ONCE: i32 = 1;
+const QUEUE_FULL: i32 = -2;
 
 /// How to tell that the broker is who it should be.
 pub enum Trust {
@@ -94,16 +95,21 @@ impl Client {
         self.state.ended.load(Relaxed)
     }
 
-    /// Queues a retained message.
-    pub fn retain(&self, topic: &str, payload: &str) -> anyhow::Result<()> {
+    /// Queues a retained message. Returns false if the queue is full.
+    pub fn retain(&self, topic: &str, payload: &str) -> anyhow::Result<bool> {
         let topic = CString::new(topic)?;
         // With a length of 0 the client looks for the end of a C string instead.
         let payload = CString::new(payload)?;
         let (data, len) = (payload.as_ptr(), payload.as_bytes().len() as i32);
         let id =
             unsafe { sys::esp_mqtt_client_enqueue(self.handle, topic.as_ptr(), data, len, AT_LEAST_ONCE, 1, true) };
-        anyhow::ensure!(id >= 0, "cannot queue a message ({id})");
-        Ok(())
+        anyhow::ensure!(id >= 0 || id == QUEUE_FULL, "cannot queue a message ({id})");
+        Ok(id >= 0)
+    }
+
+    /// Whether the broker has everything.
+    pub fn idle(&self) -> bool {
+        unsafe { sys::esp_mqtt_client_get_outbox_size(self.handle) == 0 }
     }
 }
 

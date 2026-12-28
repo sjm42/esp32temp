@@ -54,7 +54,8 @@ pub fn run() -> anyhow::Result<()> {
         app.hostname(),
         ResetReason::get()
     );
-    if let Some(note) = crash::install() {
+    crash::install();
+    if let Some(note) = crash::before() {
         warn!("Before the restart: {note}");
     }
 

@@ -3,6 +3,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::CString,
+    hash::{DefaultHasher, Hash, Hasher},
     sync::atomic::Ordering::Relaxed,
     thread::sleep,
     time::{Duration, Instant},
@@ -17,11 +18,15 @@ use log::{info, warn};
 
 use super::{
     app::{App, uptime_s, utc},
+    http,
     mqtt_client::{Client, Trust, set_global_store},
 };
 
 const TICK: Duration = Duration::from_millis(300);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
+const QUEUE_TIMEOUT: Duration = Duration::from_secs(20);
+/// Longer than a TLS handshake takes. A broker that does not answer keeps web requests waiting for no longer than this.
+const HANDSHAKE: Duration = Duration::from_secs(3);
 
 pub fn run(app: &App) -> anyhow::Result<()> {
     let mut backoff = 1;
@@ -67,6 +72,23 @@ fn paused(app: &App) -> bool {
     app.updating.load(Relaxed)
 }
 
+fn hash(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Queues a retained message, once there is room. Several sensors at once have more to send than the queue holds.
+fn retain(client: &Client, topic: &str, payload: &str) -> anyhow::Result<()> {
+    let started = Instant::now();
+    while !client.retain(topic, payload)? {
+        anyhow::ensure!(!client.ended(), "connection lost");
+        anyhow::ensure!(started.elapsed() < QUEUE_TIMEOUT, "the broker takes no messages");
+        sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
 /// One connection, until it ends. Returns why.
 fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<SensorId>) -> anyhow::Result<&'static str> {
     let topics = Topics {
@@ -87,6 +109,7 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<SensorId>) -> anyhow::R
         }
         .as_deref(),
     )?;
+    let mut room = http::Room::new();
     let client = Client::start(m, &format!("esp32temp-{}", app.id), &trust, &status)?;
 
     let started = Instant::now();
@@ -97,8 +120,15 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<SensorId>) -> anyhow::R
         if started.elapsed() > CONNECT_TIMEOUT {
             return Ok("no answer from the broker");
         }
+        if paused(app) {
+            return Ok("paused for an update");
+        }
+        if started.elapsed() > HANDSHAKE {
+            room.share();
+        }
         sleep(TICK);
     }
+    room.share();
     app.mqtt_online.store(true, Relaxed);
     let unchecked = if m.tls() && !m.verify {
         ", without checking its certificate"
@@ -106,17 +136,21 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<SensorId>) -> anyhow::R
         ""
     };
     info!("MQTT: publishing to {} under {}{unchecked}", m.uri, m.topic);
-    client.retain(&status, "online")?;
+    retain(&client, &status, "online")?;
 
     // Everything is sent once per connection, then what changes.
-    let mut sent = BTreeMap::<String, String>::new();
+    // Topics and payloads as hashes: the messages of 24 sensors would need more memory than there is.
+    let mut sent = BTreeMap::new();
     let mut send = |message: Message| -> anyhow::Result<()> {
-        if sent.get(&message.topic) != Some(&message.payload) {
-            client.retain(&message.topic, &message.payload)?;
-            sent.insert(message.topic, message.payload);
+        let (topic, payload) = (hash(&message.topic), hash(&message.payload));
+        if sent.get(&topic) != Some(&payload) {
+            retain(&client, &message.topic, &message.payload)?;
+            sent.insert(topic, payload);
         }
         Ok(())
     };
+    // Until the first messages are on their way.
+    let mut room = Some(room);
     while !client.ended() {
         if app.address().is_none() {
             return Ok("Wi-Fi is down");
@@ -128,11 +162,14 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<SensorId>) -> anyhow::R
             // The new settings may use another broker or topic: leave nothing behind here.
             for id in std::mem::take(announced) {
                 for message in topics.removal(id) {
-                    client.retain(&message.topic, "")?;
+                    retain(&client, &message.topic, "")?;
                 }
             }
-            client.retain(&status, "offline")?;
-            sleep(Duration::from_secs(1));
+            retain(&client, &status, "offline")?;
+            let started = Instant::now();
+            while !client.idle() && !client.ended() && started.elapsed() < QUEUE_TIMEOUT {
+                sleep(TICK);
+            }
             return Ok("settings changed");
         }
         // As in versions 1 and 2, once a minute.
@@ -154,6 +191,7 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeSet<SensorId>) -> anyhow::R
         }
         *announced = current;
         sleep(TICK);
+        drop(room.take());
     }
     Ok("connection lost")
 }

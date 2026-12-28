@@ -20,7 +20,7 @@ use esp32temp::update_allowed;
 use log::info;
 use tokio::sync::{mpsc, oneshot};
 
-use super::{app::App, http, spawn_once};
+use super::{app::App, crash, http, spawn_once};
 
 /// First byte of every ESP image.
 const IMAGE_MAGIC: u8 = 0xE9;
@@ -68,7 +68,8 @@ fn open(mut url: String, verify: bool) -> anyhow::Result<EspHttpConnection> {
     if !verify && url.starts_with("https://") {
         info!("Update: downloading without checking the server's certificate");
     }
-    for _ in 0..5 {
+    let mut attempts = 0;
+    for _ in 0..8 {
         let mut connection = EspHttpConnection::new(&Configuration {
             timeout: Some(Duration::from_secs(20)),
             follow_redirects_policy: FollowRedirectsPolicy::FollowNone,
@@ -79,8 +80,20 @@ fn open(mut url: String, verify: bool) -> anyhow::Result<EspHttpConnection> {
             buffer_size_tx: Some(2048),
             ..Default::default()
         })?;
-        connection.initiate_request(Method::Get, &url, &[]).map_err(|e| {
-            let hint = if verify && url.starts_with("https://") {
+        let failures = crash::failed_allocations();
+        let sent = connection.initiate_request(Method::Get, &url, &[]);
+        let no_memory = crash::failed_allocations() != failures;
+        if sent.is_err() && no_memory && attempts < 3 {
+            // TLS needs 17 KB in one piece. What others use now may be free in a moment.
+            attempts += 1;
+            drop(connection);
+            sleep(Duration::from_secs(1));
+            continue;
+        }
+        sent.map_err(|e| {
+            let hint = if no_memory {
+                ". The memory is in pieces too small for TLS. Restart the device and try again"
+            } else if verify && url.starts_with("https://") {
                 ". If the server is running, its certificate may be one that is not trusted, such as a self-signed one"
             } else {
                 ""
