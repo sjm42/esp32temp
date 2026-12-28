@@ -283,6 +283,10 @@ export ESPFLASH_PORT=/dev/serial/by-id/...
 **A board that ran version 1 or 2 must be flashed over USB with `--erase` once**: the partition table and the settings are
 different.
 
+**From 3.0 to 3.1** the settings are kept, but sensors with a name get new MQTT topics and new entities in Home Assistant,
+over MQTT and ESPHome alike, as these now follow the name instead of the ID. The old topics are removed from the broker.
+Change your automations and dashboards to the new ones.
+
 Upload an image on the Maintenance page, or enter a URL to download it from. A damaged image, one for other firmware or an
 older version is refused. A new image that restarts before it has joined the network is rolled back.
 
@@ -290,7 +294,7 @@ The URL can be `http://` or `https://`. The server's certificate must be from a 
 check is turned off on the page, or with `"verify": false` in the request. Turn it off for a self-signed certificate. The
 connection is then encrypted, but anyone able to intercept it can install firmware of their own.
 
-An image takes 1.90 of the 2.03 MB of a slot. RAM is the tighter limit: some 72 KB is free with MQTT over TLS. A download
+An image takes 1.91 of the 2.03 MB of a slot. RAM is the tighter limit: some 72 KB is free with MQTT over TLS. A download
 over HTTPS needs most of that, so MQTT pauses during an update. Everything but the log then gets only the answer that an
 update is running.
 
