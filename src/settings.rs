@@ -237,7 +237,12 @@ impl Settings {
         set(&mut s.wifi.mask, p.wifi.mask);
         set(&mut s.wifi.gateway, p.wifi.gateway);
         set(&mut s.wifi.dns, p.wifi.dns);
-        if p.mqtt.uri.as_ref().is_some_and(|uri| *uri != s.mqtt.uri) && p.mqtt.password.is_none() {
+        if p.mqtt
+            .uri
+            .as_ref()
+            .is_some_and(|uri| !broker(uri).eq_ignore_ascii_case(broker(&s.mqtt.uri)))
+            && p.mqtt.password.is_none()
+        {
             s.mqtt.password.clear();
         }
         set(&mut s.mqtt.enabled, p.mqtt.enabled);
@@ -257,8 +262,8 @@ impl Settings {
         if let Some(token) = p.admin_token {
             let printable = token.bytes().all(|b| b.is_ascii_graphic());
             check(
-                printable && (16..=128).contains(&token.len()),
-                "The admin token must have 16 to 128 printable ASCII characters without spaces",
+                printable && (8..=128).contains(&token.len()),
+                "The admin token must have 8 to 128 printable ASCII characters without spaces",
             )?;
             s.admin_token = digest(&token);
         }
@@ -392,6 +397,14 @@ impl Settings {
         self.token_set() && digest(token) == self.admin_token
     }
 
+    /// The passwords, for an administrator who asks to see them. Of the admin token only a hash is known.
+    pub fn secrets(&self) -> Value {
+        json!({
+            "wifi": { "password": self.wifi.password },
+            "mqtt": { "password": self.mqtt.password },
+        })
+    }
+
     /// For the API: everything but secrets.
     pub fn redacted(&self) -> Value {
         let (w, m) = (&self.wifi, &self.mqtt);
@@ -432,6 +445,15 @@ impl Mqtt {
 
 fn check(ok: bool, message: &str) -> Result<(), String> {
     if ok { Ok(()) } else { Err(message.into()) }
+}
+
+/// The host in the address of a broker, without the port.
+fn broker(uri: &str) -> &str {
+    let host = uri.split_once("://").map_or(uri, |(_, rest)| rest);
+    match host.rsplit_once(':') {
+        Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => host,
+    }
 }
 
 fn plain(text: &str) -> bool {
@@ -497,7 +519,7 @@ mod tests {
     }
 
     #[test]
-    fn secrets_are_never_shown_or_moved() {
+    fn secrets_are_shown_only_when_asked_for_and_never_moved() {
         let s = patch(
             &Settings::default(),
             json!({
@@ -511,6 +533,10 @@ mod tests {
         for secret in ["wifi-secret", "mqtt-secret", "0123456789abcdef", &s.admin_token] {
             assert!(!shown.contains(secret));
         }
+        assert_eq!(
+            s.secrets(),
+            json!({"wifi": {"password": "wifi-secret"}, "mqtt": {"password": "mqtt-secret"}})
+        );
         assert!(s.token_valid("0123456789abcdef") && !s.token_valid("0123456789abcdeg"));
         assert!(!Settings::default().token_valid(""));
         let moved = patch(
@@ -519,6 +545,25 @@ mod tests {
         )
         .unwrap();
         assert!(moved.wifi.password.is_empty() && moved.mqtt.password.is_empty());
+    }
+
+    #[test]
+    fn the_same_broker_keeps_its_password() {
+        let s = patch(
+            &Settings::default(),
+            json!({"mqtt": {"uri": "mqtt://broker:1883", "password": "mqtt-secret"}}),
+        )
+        .unwrap();
+        for (uri, kept) in [
+            ("mqtts://broker:8883", true),
+            ("mqtts://Broker", true),
+            ("mqtts://broker.example", false),
+            ("mqtts://broker@elsewhere", false),
+            ("", false),
+        ] {
+            let new = patch(&s, json!({"mqtt": {"uri": uri}})).unwrap();
+            assert_eq!(!new.mqtt.password.is_empty(), kept, "{uri}");
+        }
     }
 
     #[test]
@@ -558,7 +603,7 @@ mod tests {
             ),
             (json!({"wired": {"interval_s": 0}}), "86400"),
             (json!({"wired": {"retries": 21}}), "20"),
-            (json!({"admin_token": "short"}), "16 to 128"),
+            (json!({"admin_token": "short"}), "8 to 128"),
             (json!({"nonsense": 1}), "unknown field"),
         ] {
             let e = error(json.clone());

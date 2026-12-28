@@ -9,6 +9,16 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
+  <template id="eye">
+    <button type="button" class="eye" aria-pressed="false" aria-label="Show" title="Show">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>
+        <path class="slash" d="M4 20 20 4"/>
+      </svg>
+    </button>
+  </template>
+
   <dialog id="replace" aria-labelledby="replaceTitle">
     <form method="dialog" id="replaceForm">
       <h2 id="replaceTitle">Replace a sensor</h2>
@@ -35,18 +45,18 @@
       <div class="session">
         <div class="badges" role="status" aria-live="polite">
           <span class="badge" id="modeBadge" data-state="off">Connecting</span>
-          <span class="badge" id="accessBadge" data-state="off">Locked</span>
+          <span class="badge" id="accessBadge" data-state="off" data-later>Locked</span>
         </div>
-        <form class="row" id="login">
+        <form class="row" id="login" data-later>
           <input type="password" id="token" autocomplete="current-password" placeholder="Admin token"
-            aria-label="Admin token">
+            aria-label="Admin token" data-secret>
           <button type="submit" id="unlock">Unlock</button>
           <button type="button" id="lock" hidden>Lock</button>
         </form>
       </div>
     </header>
 
-    <nav class="tabs" aria-label="Sections">
+    <nav class="tabs" aria-label="Sections" data-later>
       <a href="/" data-tab="overview">Overview</a>
       <a href="/listen" data-tab="listen">Listen</a>
       <a href="/settings" data-tab="settings" data-admin hidden>Settings</a>
@@ -81,9 +91,13 @@
       </section>
 
       <section id="settings" hidden>
-        <h1>Settings</h1>
+        <h1 data-later>Settings</h1>
+        <div data-first>
+          <h1>Connect to your Wi-Fi</h1>
+          <p>The device joins your network and restarts. Everything else can be set there later.</p>
+        </div>
         <form id="config" autocomplete="off">
-          <article class="panel">
+          <article class="panel" data-later>
             <h2>Wireless sensors</h2>
             <label class="choice"><input type="checkbox" id="radio"> A CC1101 radio is connected</label>
             <p class="hint">Without one, turn this off: its pins can then be used for wired sensors.</p>
@@ -94,7 +108,7 @@
               sensor may be heard too, so naming yours is safer.</p>
           </article>
 
-          <article class="panel">
+          <article class="panel" data-later>
             <h2>Wired sensors</h2>
             <p>DS18B20 sensors on <span id="wiredPins"></span> are found by themselves and always accepted.</p>
             <div class="grid">
@@ -103,7 +117,7 @@
             </div>
           </article>
 
-          <article class="panel">
+          <article class="panel" data-later>
             <h2>Names</h2>
             <table id="sensorTable" hidden>
               <thead><tr><th>ID</th><th>Name</th><th></th></tr></thead>
@@ -115,7 +129,7 @@
             <p class="hint">MQTT topics and the entities in Home Assistant follow the names. A new name makes new ones.</p>
           </article>
 
-          <article class="panel">
+          <article class="panel" data-later>
             <h2>MQTT</h2>
             <label class="choice"><input type="checkbox" id="mqtt_enabled"> Publish to an MQTT broker</label>
             <div class="grid">
@@ -124,8 +138,8 @@
               <label>Topic<input id="mqtt_topic" maxlength="64" spellcheck="false">
                 <small>Readings go to <code id="topicExample"></code></small></label>
               <label>Username <span class="hint">(optional)</span><input id="mqtt_username" autocomplete="off"></label>
-              <label>Password <span class="hint" id="mqtt_password_state"></span>
-                <input type="password" id="mqtt_password" autocomplete="new-password"></label>
+              <label>Password <span class="hint">(optional)</span>
+                <input type="password" id="mqtt_password" autocomplete="new-password" maxlength="128" data-secret></label>
             </div>
             <label class="choice"><input type="checkbox" id="mqtt_discovery"> Home Assistant discovery</label>
             <label class="choice"><input type="checkbox" id="mqtt_verify"> Check the broker's TLS certificate</label>
@@ -142,7 +156,7 @@
             </details>
           </article>
 
-          <article class="panel">
+          <article class="panel" data-later>
             <h2>ESPHome</h2>
             <label class="choice"><input type="checkbox" id="esphome"> ESPHome native API on port 6053</label>
             <p class="hint">Add the ESPHome integration in Home Assistant and enter this device's address. The connection
@@ -153,8 +167,8 @@
             <h2>Wi-Fi</h2>
             <div class="grid">
               <label>Network name<input id="wifi_ssid" maxlength="32"></label>
-              <label>Password <span class="hint" id="wifi_password_state"></span>
-                <input type="password" id="wifi_password" autocomplete="new-password" maxlength="64"></label>
+              <label>Password
+                <input type="password" id="wifi_password" autocomplete="new-password" maxlength="64" data-secret></label>
             </div>
             <details>
               <summary>Enterprise and fixed address</summary>
@@ -169,21 +183,30 @@
           </article>
 
           <article class="panel">
-            <h2>Device</h2>
+            <h2 data-later>Device</h2>
+            <h2 data-first>Admin token</h2>
             <div class="grid">
-              <label>Hostname<input id="hostname" maxlength="32" spellcheck="false"></label>
-              <label>NTP server<input id="ntp" maxlength="64" placeholder="pool.ntp.org" spellcheck="false"></label>
-              <label>New admin token <span class="hint" id="admin_token_state"></span>
-                <input type="password" id="admin_token" minlength="16" maxlength="128" autocomplete="new-password">
-                <small>16 to 128 characters without spaces. Keep a copy.</small></label>
+              <label data-later>Hostname<input id="hostname" maxlength="32" spellcheck="false"></label>
+              <label data-later>NTP server<input id="ntp" maxlength="64" placeholder="pool.ntp.org" spellcheck="false"></label>
+              <label><span data-later>Admin token</span><span data-first>Choose a password for changing the settings</span>
+                <input type="password" id="admin_token" minlength="8" maxlength="128" autocomplete="new-password" data-secret>
+                <small>8 to 128 characters without spaces. Keep a copy: the device stores only a hash of it.</small></label>
             </div>
           </article>
 
           <div class="row">
             <button class="primary" type="submit" id="save">Save settings</button>
-            <small>Changes to the radio, Wi-Fi, ESPHome, hostname or NTP restart the device.</small>
+            <small data-later>Changes to the radio, Wi-Fi, ESPHome, hostname or NTP restart the device.</small>
+            <button type="button" id="showAll" data-first>Show all settings</button>
           </div>
         </form>
+        <article class="panel" id="joined" hidden>
+          <h2>Saved. The device is restarting</h2>
+          <p>1. Join the network <b id="joinedNetwork"></b> with this computer or phone.</p>
+          <p>2. Open <a id="joinedAddress"></a></p>
+          <p class="hint">If the page does not open in a minute, the password may be wrong. Press the BOOT button on the
+            device to open its setup network again.</p>
+        </article>
       </section>
 
       <section id="maintenance" hidden>

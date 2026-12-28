@@ -15,6 +15,11 @@ let noticeTimer;
 let heardItems = [];
 let heardRows = new Map();
 let paused = false;
+/** On a device without settings, all of them were asked for. */
+let allSettings = false;
+
+/** Stands for a password that the device has and the page has not. */
+const STAND_IN = "••••••••";
 
 function tabAtAddress() {
   return Object.keys(PATHS).find((id) => PATHS[id] === location.pathname) ?? "overview";
@@ -106,9 +111,10 @@ function showStatus() {
   badge("accessBadge", open ? "warn" : status.admin ? "on" : "off",
     open ? "No admin token set" : status.admin ? "Admin" : "Locked");
   el("login").hidden = open;
-  el("token").hidden = el("unlock").hidden = Boolean(token);
+  el("token").parentElement.hidden = el("unlock").hidden = Boolean(token);
   el("lock").hidden = !token;
   for (const node of document.querySelectorAll("[data-admin]")) node.hidden = !status.admin;
+  document.body.classList.toggle("first", isFirst());
   if (!status.admin && (active === "settings" || active === "maintenance")) show("overview", false);
 
   el("device").textContent = `${status.hostname} · v${status.firmware}`;
@@ -124,6 +130,11 @@ function showStatus() {
     ["Running for", lasting(status.uptime_s)],
   ]));
   el("diagnostics").textContent = JSON.stringify(status, null, 2);
+}
+
+/** Nothing is set yet: only what is needed to begin is shown. */
+function isFirst() {
+  return Boolean(status?.first_setup && status.admin && !allSettings);
 }
 
 function gpios() {
@@ -331,6 +342,59 @@ const TEXTS = {
   mqtt: ["uri", "username", "topic", "ca"],
 };
 
+/** Dots for a secret that is set. It is fetched only when the eye is pressed, as the connection is not encrypted. */
+function showStored(input, set) {
+  input.value = set ? STAND_IN : "";
+  input.dataset.stored = set ? "yes" : "";
+  setEye(input, false);
+}
+
+function setEye(input, open) {
+  input.type = open ? "text" : "password";
+  const button = input.nextElementSibling;
+  button.setAttribute("aria-pressed", open);
+  button.title = open ? "Hide" : "Show";
+}
+
+async function pressEye(input) {
+  const open = input.type === "password";
+  if (open && input.dataset.stored && input.value === STAND_IN) {
+    // The device has only a hash of the token, but this page was unlocked with it.
+    const [group, name] = input.id.split("_");
+    const value = input.id === "admin_token" ? token : (await api("settings/secrets"))[group][name];
+    // Unless something was typed meanwhile.
+    if (input.value === STAND_IN) input.value = value;
+  }
+  setEye(input, open);
+}
+
+function addEyes() {
+  for (const input of document.querySelectorAll("[data-secret]")) {
+    const box = make("span", { className: "secret" });
+    input.before(box);
+    box.append(input, el("eye").content.cloneNode(true));
+    box.querySelector("button").addEventListener("click", handle(() => pressEye(input)));
+    // The first key replaces the dots as a whole.
+    input.addEventListener("beforeinput", () => {
+      if (input.dataset.stored && input.value === STAND_IN) input.value = "";
+      input.dataset.stored = "";
+    });
+    input.addEventListener("input", () => { input.dataset.stored = ""; });
+  }
+}
+
+const brokerHost = (uri) => uri.trim().replace(/^.*?:\/\//, "").replace(/:\d*$/, "").toLowerCase();
+
+/** The device never sends the password of one network or broker to another, so it is not shown for another either. */
+function followPlace(group) {
+  const input = el(`${group}_password`);
+  if (!loaded || !input.dataset.stored) return;
+  const moved = group === "wifi" ? el("wifi_ssid").value !== loaded.wifi.ssid
+    : brokerHost(el("mqtt_uri").value) !== brokerHost(loaded.mqtt.uri);
+  if (moved) input.value = "";
+  else if (!input.value) showStored(input, true);
+}
+
 async function loadSettings() {
   loaded = await api("settings");
   el("config").reset();
@@ -339,7 +403,7 @@ async function loadSettings() {
   showTable();
   for (const [group, names] of Object.entries(TEXTS)) {
     for (const name of names) el(`${group}_${name}`).value = loaded[group][name];
-    el(`${group}_password_state`).textContent = loaded[group].password_set ? "(set, leave empty to keep)" : "";
+    showStored(el(`${group}_password`), loaded[group].password_set);
   }
   el("mqtt_enabled").checked = loaded.mqtt.enabled;
   el("mqtt_discovery").checked = loaded.mqtt.discovery;
@@ -353,7 +417,11 @@ async function loadSettings() {
   el("hostname").value = loaded.hostname;
   el("hostname").placeholder = status?.hostname ?? "";
   el("ntp").value = loaded.ntp;
-  el("admin_token_state").textContent = loaded.admin_token_set ? "(set)" : "(none set)";
+  showStored(el("admin_token"), loaded.admin_token_set);
+  // Without a token, nothing could be changed once the device has joined the network.
+  el("admin_token").required = isFirst() && !loaded.admin_token_set;
+  el("wifi_ssid").required = isFirst();
+  el("save").textContent = isFirst() ? "Save and connect" : "Save settings";
   showTopic();
 }
 
@@ -385,18 +453,27 @@ async function saveSettings() {
       const value = el(`${group}_${name}`).value;
       patch[group][name] = name === "ssid" ? value : value.trim();
     }
-    const password = el(`${group}_password`).value;
-    if (password) patch[group].password = password;
+    const password = el(`${group}_password`);
+    if (!password.dataset.stored) patch[group].password = password.value;
   }
-  const newToken = el("admin_token").value;
+  const newToken = el("admin_token").dataset.stored ? "" : el("admin_token").value;
   if (newToken) patch.admin_token = newToken;
   if (patch.radio && !patch.accept_any && !patch.sensors.some((sensor) => sensor.id.includes("-"))
     && !confirm("Only named wireless sensors would be accepted, and none is named. Save anyway?")) return;
   if (patch.wifi.ssid !== loaded.wifi.ssid && loaded.wifi.ssid
     && !confirm(`Move the device from ${loaded.wifi.ssid} to ${patch.wifi.ssid || "no network"}?`)) return;
 
+  const first = isFirst();
   const { restarting } = await api("settings", "PATCH", patch);
   if (newToken) setToken(newToken);
+  if (first && restarting) {
+    const address = `http://${patch.hostname || status.hostname}.local/`;
+    el("joinedNetwork").textContent = patch.wifi.ssid;
+    el("joinedAddress").textContent = el("joinedAddress").href = address;
+    el("config").hidden = true;
+    el("joined").hidden = false;
+    return;
+  }
   notify(restarting ? "Saved. The device is restarting." : "Saved.");
   if (!restarting) {
     await refresh();
@@ -454,12 +531,14 @@ async function refresh() {
 }
 
 function bind() {
+  addEyes();
   for (const link of document.querySelectorAll("[data-tab], [data-tab-link]")) {
     link.addEventListener("click", handle(() => show(link.dataset.tab ?? link.dataset.tabLink)));
   }
   el("login").addEventListener("submit", handle(async () => {
     setToken(el("token").value.trim());
     el("token").value = "";
+    setEye(el("token"), false);
     await refresh();
     // The address may name a page that needed the token.
     if (status?.admin) await show(tabAtAddress(), false);
@@ -471,6 +550,13 @@ function bind() {
   }));
   el("addSensor").addEventListener("click", () => { el("sensorRows").append(sensorRow()); showTable(); });
   el("mqtt_topic").addEventListener("input", showTopic);
+  el("wifi_ssid").addEventListener("input", () => followPlace("wifi"));
+  el("mqtt_uri").addEventListener("input", () => followPlace("mqtt"));
+  el("showAll").addEventListener("click", handle(async () => {
+    allSettings = true;
+    showStatus();
+    await show("settings");
+  }));
   el("mqtt_verify").addEventListener("change", showVerify);
   el("config").addEventListener("submit", handle(saveSettings));
   el("update").addEventListener("submit", handle(async () => {
@@ -514,4 +600,4 @@ async function tick() {
 }
 
 bind();
-refresh().then(() => show(active, false)).catch((error) => notify(error.message)).finally(() => setTimeout(tick, REFRESH_MS));
+refresh().then(() => show(isFirst() ? "settings" : active, false)).catch((error) => notify(error.message)).finally(() => setTimeout(tick, REFRESH_MS));

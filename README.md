@@ -114,10 +114,18 @@ A short press of the button restarts into the setup network with the settings ke
 
 1. Without Wi-Fi settings the device opens the network `esp32temp-setup-<id>`, password `esp32temp`. Join it and open
    <http://10.42.42.1/>.
-2. In Settings, set an admin token and the Wi-Fi network, and whether a radio is connected. Readings are open to everyone
-   on the network; the token is needed for settings, updates and restarts. The web page is not encrypted, so neither is
-   the token.
-3. On the network, open `http://esp32temp-<id>.local/` or its address, and [add your sensors](#adding-sensors).
+2. Enter your Wi-Fi network and its password, and choose an admin token of at least 8 characters. WPA2 Enterprise and a fixed
+   address are in the fold-out, and the rest under "Show all settings". Readings are open to everyone on the network; the
+   token is needed for settings, updates and restarts.
+3. On your network, open `http://esp32temp-<id>.local/` or its address, and [add your sensors](#adding-sensors). Without a
+   radio, turn it off in Settings.
+
+If the page does not open there, the Wi-Fi password may be wrong. Press the button to open the setup network again. It then
+shows all settings and needs the admin token.
+
+**Passwords** are shown as dots, and the eye button shows them. The page fetches the Wi-Fi and MQTT passwords only when it is
+pressed, because nothing the web page sends is encrypted, the admin token included. Of the token the device stores only a
+SHA-256 hash, so the page can show it only because it was unlocked with it.
 
 Settings can also be sent over USB serial as one line of JSON, in the form `PATCH /api/v1/settings` takes. No token is
 needed there.
@@ -208,6 +216,7 @@ sends, together with its channel if that matters. `XX` stands for any ID, so tha
 | `GET /api/v1/log`               | yes   | The log as it is written, after the last 6 KB of it. For three readers |
 | `POST /api/v1/receiver`         | yes   | `{"mode": "raw"}`: switches the [mode](#radio-modes) of the receiver |
 | `GET /api/v1/settings`          | yes   | Settings without secrets                                             |
+| `GET /api/v1/settings/secrets`  | yes   | The Wi-Fi and MQTT passwords                                         |
 | `PATCH /api/v1/settings`        | yes   | Changes what is named; the reply says whether the device restarts    |
 | `POST /api/v1/firmware`         | yes   | An image as the raw body                                             |
 | `POST /api/v1/firmware/url`     | yes   | `{"url": "https://...", "verify": true}`: downloads the image        |
@@ -221,6 +230,9 @@ Errors are `{"error": "..."}`.
 curl -X PATCH -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d '{"accept_any": false, "sensors": [{"id": "auriol-8B", "name": "Freezer"}]}' http://esp32temp-47b504.local/api/v1/settings
 ```
+
+The MQTT password is erased when the broker's host changes, and the Wi-Fi password when the network does, unless the same request
+has a new one.
 
 A wireless sensor not heard for 10 minutes is offline, and a wired one after two missed readings.
 

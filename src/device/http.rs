@@ -280,6 +280,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/v1/log", get(log))
         .route("/api/v1/receiver", post(receiver))
         .route("/api/v1/settings", get(settings).patch(change_settings))
+        .route("/api/v1/settings/secrets", get(secrets))
         .route("/api/v1/firmware", post(firmware))
         .route("/api/v1/firmware/url", post(firmware_from_url))
         .route("/api/v1/restart", post(restart))
@@ -408,6 +409,8 @@ async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
         "admin": admin,
         "admin_token_set": settings.token_set(),
         "setup": app.setup.load(Relaxed),
+        // The page then asks only for what is needed to begin.
+        "first_setup": app.setup.load(Relaxed) && settings.wifi.ssid.is_empty(),
         "updating": app.updating.load(Relaxed),
         "accept_any": settings.accept_any,
         "named": settings.sensors.len(),
@@ -505,6 +508,11 @@ async fn receiver(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -
 async fn settings(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
     admin(&app, &headers)?;
     ok(app.with_settings(|s| s.redacted()))
+}
+
+async fn secrets(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
+    admin(&app, &headers)?;
+    ok(app.with_settings(|s| s.secrets()))
 }
 
 async fn change_settings(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Reply {
