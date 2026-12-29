@@ -240,7 +240,7 @@ out there, as the 36-6720, which is always on channel 1, sends a wrong one.
 | Observed with two sensors |                                                                      |
 |---------------------------|----------------------------------------------------------------------|
 | Sends                     | Temperature in steps of 0.1 °F, humidity, battery state, channel     |
-| Interval                  | 114 s                                                                |
+| Interval                  | 114 s on channel 1, 134 s on channel 2, 158 s on channel 3           |
 | Channel                   | All three work. A change takes effect at the next transmission, without a restart |
 | ID                        | `E0` and `57`. **Stays the same when the batteries are replaced**, one of them after 7 minutes without, and on another channel |
 | Humidity                  | 30 % in a room with 30 to 35 %, and up to 93 % when breathed on. Back at 41 % after half an hour |

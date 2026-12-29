@@ -235,8 +235,12 @@ or with `"keep": true`, is sent until it is stopped. Values are not kept over a 
 
 **To pair a display,** take the batteries out of its own sensor, so that it cannot choose that one. Then take those of the display
 out for a moment, and put them back while a value is sent. The two displays in the picture followed each new value and the battery
-state. At -50 °C the Suomen Lämpömittari shows LL.L. The Clas Ohlson works although its own sensor uses the
-[Bresser protocol](#bresser-protocol), probably as that sends every reading as a Nexus too.
+state. The Clas Ohlson shows -50.0 to 70.0 °C, which is all that can be sent, and the Suomen Lämpömittari -40.0 to 70.0 °C. Below
+that they show LL.L, above it HH.H. The Clas Ohlson works although its own sensor uses the [Bresser protocol](#bresser-protocol),
+probably as that sends every reading as a Nexus too.
+
+**Displays listen only when the next transmission is due.** After a restart of the device, or after Stop and a new Send, they can
+stay at the old value without a warning. Pair them again then.
 
 ## REST API
 
