@@ -653,7 +653,7 @@ impl Reading {
 }
 
 /// CRC-8 with polynomial 0x31 and start value 0x6C, over the 28 bits before it and four zero bits.
-fn rubicson_crc(data: u32) -> u8 {
+pub(crate) fn rubicson_crc(data: u32) -> u8 {
     (data << 4).to_be_bytes().iter().fold(0x6C, |crc, byte| {
         (0..8).fold(
             crc ^ byte,

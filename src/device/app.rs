@@ -16,6 +16,7 @@ use esp32temp::{
     esphome::View,
     registry::Registry,
     settings::{Effect, MAX_JSON, Settings},
+    transmit::Schedule,
 };
 use log::{info, warn};
 
@@ -31,13 +32,15 @@ pub struct App {
     store: Mutex<EspCustomNvs>,
     settings: Mutex<Settings>,
     registry: Mutex<Registry>,
+    /// The sensors this device acts as.
+    schedule: Mutex<Schedule>,
     address: Mutex<Option<Ipv4Addr>>,
     pub wifi_dbm: AtomicI32,
     /// The setup access point is on.
     pub setup: AtomicBool,
     /// The CC1101 answered.
     pub radio_found: AtomicBool,
-    /// Keys for the receiver, as typed on the console. Without a radio nobody takes them.
+    /// Keys for the receiver, as typed on the console. Without one nobody takes them.
     pub keys: Sender<u8>,
     wired_gpios: OnceLock<Vec<u8>>,
     pub mqtt_online: AtomicBool,
@@ -53,8 +56,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+pub fn uptime_ms() -> u64 {
+    (unsafe { sys::esp_timer_get_time() } / 1000) as u64
+}
+
 pub fn uptime_s() -> u64 {
-    (unsafe { sys::esp_timer_get_time() } / 1_000_000) as u64
+    uptime_ms() / 1000
 }
 
 /// Unix time once NTP has set the clock.
@@ -91,6 +98,7 @@ impl App {
             store: Mutex::new(store),
             settings: Mutex::new(settings),
             registry: Mutex::default(),
+            schedule: Mutex::default(),
             address: Mutex::default(),
             wifi_dbm: AtomicI32::new(0),
             setup: AtomicBool::new(false),
@@ -117,6 +125,10 @@ impl App {
     pub fn with_registry<T>(&self, work: impl FnOnce(&mut Registry, &Settings) -> T) -> T {
         let settings = lock(&self.settings);
         work(&mut lock(&self.registry), &settings)
+    }
+
+    pub fn with_schedule<T>(&self, work: impl FnOnce(&mut Schedule) -> T) -> T {
+        work(&mut lock(&self.schedule))
     }
 
     pub fn hostname(&self) -> String {

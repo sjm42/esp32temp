@@ -1,7 +1,7 @@
 "use strict";
 
 const el = (id) => document.getElementById(id);
-const PATHS = { overview: "/", listen: "/listen", settings: "/settings", maintenance: "/maintenance" };
+const PATHS = { overview: "/", listen: "/listen", transmitting: "/transmit", settings: "/settings", maintenance: "/maintenance" };
 const TOKEN_KEY = "esp32temp.token";
 const REFRESH_MS = 5000;
 
@@ -114,6 +114,9 @@ function showStatus() {
   el("token").parentElement.hidden = el("unlock").hidden = Boolean(token);
   el("lock").hidden = !token;
   for (const node of document.querySelectorAll("[data-admin]")) node.hidden = !status.admin;
+  // It does one or the other.
+  document.querySelector('[data-tab="listen"]').hidden = status.transmit;
+  document.querySelector('[data-tab="transmitting"]').hidden = !status.transmit;
   document.body.classList.toggle("first", isFirst());
   if (!status.admin && (active === "settings" || active === "maintenance")) show("overview", false);
 
@@ -121,7 +124,7 @@ function showStatus() {
   document.title = `${status.hostname} · esp32temp`;
   const { wifi, mqtt, esphome } = status;
   el("facts").replaceChildren(...facts([
-    ["Radio", status.radio + (status.radio === "off" ? "" : status.accept_any ? ", any sensor accepted" : ", named sensors accepted")],
+    ["Radio", status.radio + (["off", "transmitting"].includes(status.radio) ? "" : status.accept_any ? ", any sensor accepted" : ", named sensors accepted")],
     ["Wired sensors on", gpios()],
     ["MQTT", !mqtt.enabled ? "off" : (mqtt.online ? "connected" : "not connected") + (!mqtt.tls ? "" : mqtt.verify ? ", TLS" : ", TLS, certificate not checked")],
     ["ESPHome", !esphome.enabled ? "off" : `on, ${esphome.clients} connected`],
@@ -175,6 +178,7 @@ async function showSensors() {
   const wired = `No DS18B20 has been found on ${gpios()}. `;
   el("noSensorsText").textContent = wired + (status?.radio === "off" ? "The radio is off."
     : status?.radio === "not found" ? "The radio does not answer: check its wiring, or turn it off in Settings."
+      : status?.radio === "transmitting" ? "The radio transmits and receives no sensors."
       : status?.accept_any === false ? "Only named wireless sensors are accepted, and none is named. Add yours from the Listen page."
         : "No wireless sensor has been heard since the start. They send about once a minute.");
 }
@@ -215,6 +219,48 @@ function heardRow(item) {
   return row;
 }
 
+function sendingCard(item) {
+  const card = make("article", { className: "panel" },
+    make("h2", { textContent: item.id }),
+    make("p", {}, make("span", { className: "temperature" + (item.temperature < 0 ? " cold" : ""), textContent: degrees(item.temperature) })),
+    make("dl", { className: "facts" }, ...facts([
+      ["Value from", `${lasting(item.age_s)} ago`],
+      ["Sent until", item.keep ? "stopped" : "10 min old"],
+      ["Battery", item.battery_low ? "Low" : "OK"],
+      ["Next", `in ${item.next_s} s`],
+      ["Transmissions", item.sent],
+    ])));
+  if (status?.admin) {
+    const stop = make("button", { type: "button", textContent: "Stop" });
+    stop.addEventListener("click", handle(async () => {
+      await api(`transmit/${item.id}`, "DELETE");
+      await showSending();
+    }));
+    card.append(stop);
+  }
+  return card;
+}
+
+async function showSending() {
+  const { sending } = await api("transmit");
+  el("transmitState").textContent = !status?.transmit ? "The device is set to receive. This can be changed in Settings."
+    : status.radio === "off" ? "The radio is off in Settings."
+      : status.radio === "not found" ? "The radio does not answer. Check its wiring."
+        : sending.length ? "The device acts as these wireless sensors."
+          : "Nothing is sent, as there are no values." + (status.admin ? "" : " Unlock with the admin token to send one.");
+  if (!el("sendId").value) {
+    el("sendId").value = "rubicson-" + Math.floor(Math.random() * 256).toString(16).toUpperCase().padStart(2, "0");
+  }
+  el("sendingCards").replaceChildren(...sending.map(sendingCard));
+}
+
+async function sendValue() {
+  const id = el("sendId").value.trim();
+  await api("transmit", "POST", { id, temperature: Number(el("sendTemperature").value), battery_low: el("sendBatteryLow").checked, keep: true });
+  notify(`${id} has the new value.`);
+  await showSending();
+}
+
 async function showHeard() {
   if (paused) return;
   const { heard } = await api("heard");
@@ -224,6 +270,7 @@ async function showHeard() {
   el("heardEmpty").hidden = heard.length > 0;
   el("heardEmpty").textContent = status?.radio === "off" ? "The radio is off in Settings."
     : status?.radio === "not found" ? "The radio does not answer. Check its wiring."
+      : status?.radio === "transmitting" ? "The radio transmits and hears nothing. This can be changed in Settings."
       : "Listening. Nothing heard since the start.";
   drawHeard();
 }
@@ -422,6 +469,7 @@ async function loadSettings() {
   showVerify();
   el("esphome").checked = loaded.esphome;
   el("radio").checked = loaded.radio;
+  el("transmit").checked = loaded.transmit;
   el("wiredPins").textContent = gpios();
   el("wired_interval_s").value = loaded.wired.interval_s;
   el("wired_retries").value = loaded.wired.retries;
@@ -451,6 +499,7 @@ async function saveSettings() {
     ntp: el("ntp").value.trim(),
     esphome: el("esphome").checked,
     radio: el("radio").checked,
+    transmit: el("transmit").checked,
     wired: { interval_s: Number(el("wired_interval_s").value), retries: Number(el("wired_retries").value) },
     accept_any: el("accept_any").checked,
     sensors: [...el("sensorRows").children].map((row) => {
@@ -470,7 +519,7 @@ async function saveSettings() {
   }
   const newToken = el("admin_token").value;
   if (newToken) patch.admin_token = newToken;
-  if (patch.radio && !patch.accept_any && !patch.sensors.some((sensor) => sensor.id.includes("-"))
+  if (patch.radio && !patch.transmit && !patch.accept_any && !patch.sensors.some((sensor) => sensor.id.includes("-"))
     && !confirm("Only named wireless sensors would be accepted, and none is named. Save anyway?")) return;
   if (patch.wifi.ssid !== loaded.wifi.ssid && loaded.wifi.ssid
     && !confirm(`Move the device from ${loaded.wifi.ssid} to ${patch.wifi.ssid || "no network"}?`)) return;
@@ -529,6 +578,7 @@ async function show(id, address = true) {
   }
   if (id === "overview") await showSensors();
   if (id === "listen") await showHeard();
+  if (id === "transmitting") await showSending();
   if (id === "settings") await loadSettings();
 }
 
@@ -560,6 +610,7 @@ function bind() {
     setPaused(!paused);
     await showHeard();
   }));
+  el("sendValue").addEventListener("submit", handle(sendValue));
   el("addSensor").addEventListener("click", () => { el("sensorRows").append(sensorRow()); showTable(); });
   el("mqtt_topic").addEventListener("input", showTopic);
   el("wifi_ssid").addEventListener("input", () => followPlace("wifi"));
@@ -606,6 +657,7 @@ async function tick() {
       const serving = status && !status.updating;
       if (serving && active === "overview") await showSensors();
       if (serving && active === "listen") await showHeard();
+      if (serving && active === "transmitting") await showSending();
     } catch { /* the badge shows it */ }
   }
   setTimeout(tick, REFRESH_MS);

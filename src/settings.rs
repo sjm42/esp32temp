@@ -26,6 +26,8 @@ pub struct Settings {
     pub esphome: bool,
     /// A CC1101 is connected. Its pins are then not searched for wired sensors.
     pub radio: bool,
+    /// Act as wireless sensors with it instead of receiving them. A field of its own, as older firmware reads `radio` too.
+    pub transmit: bool,
     pub wired: Wired,
     /// Pass on every sensor heard by radio, not only the listed ones. Wired sensors are always passed on.
     pub accept_any: bool,
@@ -122,6 +124,7 @@ impl Default for Settings {
             mqtt: Mqtt::default(),
             esphome: true,
             radio: true,
+            transmit: false,
             wired: Wired::default(),
             accept_any: true,
             sensors: Vec::new(),
@@ -171,6 +174,7 @@ struct Patch {
     mqtt: MqttPatch,
     esphome: Option<bool>,
     radio: Option<bool>,
+    transmit: Option<bool>,
     wired: WiredPatch,
     accept_any: Option<bool>,
     sensors: Option<Vec<NamedSensor>>,
@@ -258,6 +262,7 @@ impl Settings {
         set(&mut s.mqtt.discovery, p.mqtt.discovery);
         set(&mut s.esphome, p.esphome);
         set(&mut s.radio, p.radio);
+        set(&mut s.transmit, p.transmit);
         set(&mut s.wired.interval_s, p.wired.interval_s);
         set(&mut s.wired.retries, p.wired.retries);
         set(&mut s.accept_any, p.accept_any);
@@ -387,7 +392,8 @@ impl Settings {
                 || self.hostname != new.hostname
                 || self.ntp != new.ntp
                 || self.esphome != new.esphome
-                || self.radio != new.radio,
+                || self.radio != new.radio
+                || self.transmit != new.transmit,
             mqtt: self.mqtt != new.mqtt,
         }
     }
@@ -425,6 +431,7 @@ impl Settings {
             },
             "esphome": self.esphome,
             "radio": self.radio,
+            "transmit": self.transmit,
             "wired": self.wired,
             "accept_any": self.accept_any,
             "sensors": self.sensors,
@@ -667,6 +674,7 @@ mod tests {
             }
         );
         assert!(effect(json!({"radio": false})).restart);
+        assert!(effect(json!({"transmit": true})).restart);
         assert!(!effect(json!({"wired": {"interval_s": 5}})).restart);
         assert_eq!(
             effect(json!({"mqtt": {"topic": "x"}})),

@@ -1,4 +1,10 @@
-//! CC1101 as a 433 MHz band OOK receiver with the demodulated signal on GDO0.
+//! CC1101 as a 433 MHz band OOK receiver with the demodulated signal on GDO0, or as a transmitter that is given the signal
+//! over SPI.
+
+use std::{
+    thread::sleep,
+    time::{Duration, Instant},
+};
 
 use cc1101::lowlevel::{
     Cc1101 as LowLevelCc1101,
@@ -8,6 +14,7 @@ use esp_idf_hal::{
     delay::Ets,
     spi::{SpiDeviceDriver, SpiDriver},
 };
+use esp32temp::transmit::Signal;
 
 const XTAL_HZ: u64 = 26_000_000;
 /// The sensor's carrier drifts with temperature: about 434.05 MHz at 24 C and 433.92 MHz in a freezer. The 325 kHz filter
@@ -16,6 +23,7 @@ pub const CENTER_HZ: u32 = 433_950_000;
 
 const MARC_IDLE: u8 = 0x01;
 const MARC_RX: u8 = 0x0D;
+const MARC_TX: u8 = 0x13;
 
 const PROFILE: &[(Config, u8)] = &[
     (Config::IOCFG2, 0x2E),   // not connected: high impedance
@@ -60,6 +68,23 @@ const FSK: &[(Config, u8)] = &[
     (Config::AGCCTRL0, 0x91),
 ];
 
+/// The middle of the band, where the sensors are meant to be.
+const SEND_HZ: u32 = 433_920_000;
+/// What differs for sending. The chip takes the symbols from its buffer and times them itself.
+const SEND: &[(Config, u8)] = &[
+    (Config::IOCFG0, 0x2E),   // not used: high impedance
+    (Config::PKTCTRL0, 0x02), // from the buffer as it is, until it is empty
+    (Config::FREND0, 0x11),   // OOK: the second power setting is carrier on
+];
+/// Power settings in burst mode: carrier off, and on with 0 dBm. The band allows 10 dBm.
+const PATABLE: [u8; 3] = [0x7E, 0x00, 0x60];
+/// The buffer for sending in burst mode, its size and how much is written at once.
+const TX_FIFO: u8 = 0x7F;
+const FIFO_SIZE: usize = 64;
+const FIFO_CHUNK: usize = 32;
+/// Set in TXBYTES once the buffer has run empty.
+const UNDERFLOW: u8 = 0x80;
+
 pub struct Radio<'a> {
     spi: SpiDeviceDriver<'a, &'a SpiDriver<'a>>,
 }
@@ -94,14 +119,67 @@ impl<'a> Radio<'a> {
 
     /// Tunes, calibrates and returns once the receiver runs. Takes about 1 ms.
     pub fn receive(&mut self, hz: u32) -> anyhow::Result<()> {
+        self.tune(hz)?;
+        self.strobe(Command::SRX)?;
+        self.wait_for(MARC_RX)
+    }
+
+    /// Stops and sets the frequency.
+    fn tune(&mut self, hz: u32) -> anyhow::Result<()> {
         self.strobe(Command::SIDLE)?;
         self.wait_for(MARC_IDLE)?;
         let word = ((u64::from(hz) << 16) + XTAL_HZ / 2) / XTAL_HZ;
         self.write(Config::FREQ2, (word >> 16) as u8)?;
         self.write(Config::FREQ1, (word >> 8) as u8)?;
-        self.write(Config::FREQ0, word as u8)?;
-        self.strobe(Command::SRX)?;
-        self.wait_for(MARC_RX)
+        self.write(Config::FREQ0, word as u8)
+    }
+
+    /// Turns the receiver that `start` leaves on into a transmitter.
+    pub fn prepare_to_send(&mut self) -> anyhow::Result<()> {
+        self.tune(SEND_HZ)?;
+        for &(register, value) in SEND {
+            self.write(register, value)?;
+        }
+        Ok(self.spi.write(&PATABLE)?)
+    }
+
+    /// Returns once all is sent and the carrier is off.
+    pub fn send(&mut self, signal: &Signal) -> anyhow::Result<()> {
+        let sent = self.send_symbols(signal);
+        // Whatever happened, the carrier must not stay on.
+        self.strobe(Command::SIDLE)?;
+        self.strobe(Command::SFTX)?;
+        sent
+    }
+
+    fn send_symbols(&mut self, signal: &Signal) -> anyhow::Result<()> {
+        let (e, m) = signal.rate();
+        self.write(Config::MDMCFG4, 0x50 | e)?;
+        self.write(Config::MDMCFG3, m)?;
+        // Silence at the end, as the last symbols may still be on their way when the buffer runs empty.
+        let symbols = [signal.symbols.as_slice(), &[0; 2]].concat();
+        let mut rest = symbols.as_slice();
+        for level in [0, FIFO_CHUNK] {
+            self.fill(&mut rest, level)?;
+        }
+        let started = Instant::now();
+        let longest = Duration::from_millis(u64::from(signal.duration_ms()) + 500);
+        self.strobe(Command::STX)?;
+        self.wait_for(MARC_TX)?;
+        loop {
+            let level = self.tx_level()?;
+            if level & UNDERFLOW != 0 {
+                anyhow::ensure!(
+                    rest.is_empty(),
+                    "the CC1101 ran out of data with {} bytes left",
+                    rest.len()
+                );
+                return Ok(());
+            }
+            self.fill(&mut rest, level.into())?;
+            anyhow::ensure!(started.elapsed() < longest, "the CC1101 did not finish sending");
+            sleep(Duration::from_millis(2));
+        }
     }
 
     /// Switches between FSK and OOK, then receives.
@@ -117,6 +195,30 @@ impl<'a> Radio<'a> {
 
     pub fn rssi_dbm(&mut self) -> anyhow::Result<i16> {
         Ok(i16::from(self.status(Status::RSSI)? as i8) / 2 - 74)
+    }
+
+    /// Moves some of `rest` to the buffer, which has `level` bytes.
+    fn fill(&mut self, rest: &mut &[u8], level: usize) -> anyhow::Result<()> {
+        let count = rest.len().min(FIFO_CHUNK).min(FIFO_SIZE.saturating_sub(level));
+        if count > 0 {
+            let (now, later) = rest.split_at(count);
+            self.spi.write(&[&[TX_FIFO], now].concat())?;
+            *rest = later;
+        }
+        Ok(())
+    }
+
+    /// Bytes in the buffer for sending. A value that changes while it is read can be wrong (CC1101 errata), so it has to be
+    /// the same twice.
+    fn tx_level(&mut self) -> anyhow::Result<u8> {
+        let mut last = self.status(Status::TXBYTES)?;
+        loop {
+            let level = self.status(Status::TXBYTES)?;
+            if level == last {
+                return Ok(level);
+            }
+            last = level;
+        }
     }
 
     fn wait_for(&mut self, state: u8) -> anyhow::Result<()> {

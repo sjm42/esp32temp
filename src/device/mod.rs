@@ -14,6 +14,7 @@ mod onewire;
 mod panel;
 mod radio;
 mod snooper;
+mod transmitter;
 mod update;
 mod wifi;
 mod wired;
@@ -64,7 +65,7 @@ pub fn run() -> anyhow::Result<()> {
     let mut wired_pins = board.wired_pins();
     if app.with_settings(|s| s.radio) {
         let (spi, pins, receiver) = (peripherals.spi2, board.radio, app.clone());
-        spawn(c"radio", 12 * 1024, move || receive(spi, pins, receiver, key_input))?;
+        spawn(c"radio", 12 * 1024, move || run_radio(spi, pins, receiver, key_input))?;
     } else {
         info!("Radio: off in the settings");
         drop(key_input);
@@ -97,7 +98,7 @@ pub fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn receive(spi: SPI2, pins: RadioPins, app: Arc<App>, keys: mpsc::Receiver<u8>) -> anyhow::Result<()> {
+fn run_radio(spi: SPI2, pins: RadioPins, app: Arc<App>, keys: mpsc::Receiver<u8>) -> anyhow::Result<()> {
     let driver = SpiDriver::new(spi, pins.sck, pins.mosi, Some(pins.miso), &SpiDriverConfig::new())?;
     let config = config::Config::new().baudrate(Hertz(4_000_000));
     let mut radio = Radio::new(SpiDeviceDriver::new(&driver, Some(pins.cs), &config)?);
@@ -110,6 +111,11 @@ fn receive(spi: SPI2, pins: RadioPins, app: Arc<App>, keys: mpsc::Receiver<u8>) 
         thread::sleep(Duration::from_secs(10));
     }
     app.radio_found.store(true, Relaxed);
+    if app.with_settings(|s| s.transmit) {
+        // Keys then find no receiver.
+        drop(keys);
+        return transmitter::run(&app, radio);
+    }
     let edges = Edges::new(PinDriver::input(pins.gdo0, Pull::Floating)?)?;
     Snooper::new(app, radio, edges, keys).run()
 }

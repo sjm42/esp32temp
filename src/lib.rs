@@ -9,6 +9,7 @@ pub mod publish;
 pub mod registry;
 pub mod sensor;
 pub mod settings;
+pub mod transmit;
 
 /// Whether an update from version `current` to `candidate` is not a downgrade.
 pub fn update_allowed(current: &str, candidate: &str) -> bool {

@@ -18,11 +18,16 @@ use axum::{
     extract::{Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use esp_idf_svc::{hal::task::block_on, io::vfs::MountedEventfs, ota::EspOta};
 use esp_idf_sys as sys;
-use esp32temp::{registry::sensors_json, sensor::SensorId, settings::MAX_JSON};
+use esp32temp::{
+    registry::sensors_json,
+    sensor::{Measurement, SensorId},
+    settings::MAX_JSON,
+    transmit::Sending,
+};
 use http_body_util::BodyExt;
 use hyper::server::conn::http1;
 use hyper_util::{
@@ -40,7 +45,7 @@ use tokio::{
 };
 
 use super::{
-    app::{App, uptime_s, utc},
+    app::{App, uptime_ms, uptime_s, utc},
     board::MODEL,
     crash, esphome, logging, update,
 };
@@ -268,6 +273,7 @@ fn router(app: Arc<App>) -> Router {
         // The tabs have addresses of their own, and one page.
         .route("/", page())
         .route("/listen", page())
+        .route("/transmit", page())
         .route("/settings", page())
         .route("/maintenance", page())
         .route("/app.css", asset!("app.css", "text/css; charset=utf-8"))
@@ -279,6 +285,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/v1/heard", get(heard))
         .route("/api/v1/log", get(log))
         .route("/api/v1/receiver", post(receiver))
+        .route("/api/v1/transmit", get(sending).post(send))
+        .route("/api/v1/transmit/{id}", delete(stop_sending))
         .route("/api/v1/settings", get(settings).patch(change_settings))
         .route("/api/v1/settings/secrets", get(secrets))
         .route("/api/v1/firmware", post(firmware))
@@ -417,8 +425,10 @@ async fn status(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {
         "radio": match (settings.radio, app.radio_found.load(Relaxed)) {
             (false, _) => "off",
             (true, false) => "not found",
+            (true, true) if settings.transmit => "transmitting",
             (true, true) => "receiving",
         },
+        "transmit": settings.transmit,
         "wired": { "gpios": app.wired_gpios(), "interval_s": settings.wired.interval_s },
         "wifi": {
             "address": app.address(),
@@ -500,9 +510,71 @@ async fn receiver(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -
         Mode::Scan => b's',
     };
     if !app.radio_found.load(Relaxed) || app.keys.send(key).is_err() {
-        return Err(Error(StatusCode::CONFLICT, "The radio is off or not found".into()));
+        return Err(Error(
+            StatusCode::CONFLICT,
+            "There is no receiver: the radio is off, not found or transmitting".into(),
+        ));
     }
     ok(json!({}))
+}
+
+/// A value for a sensor that this device acts as.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToSend {
+    id: SensorId,
+    temperature: f64,
+    #[serde(default)]
+    battery_low: bool,
+    /// Until it is stopped, instead of for 10 minutes.
+    #[serde(default)]
+    keep: bool,
+}
+
+async fn send(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Reply {
+    admin(&app, &headers)?;
+    let refused = |e: String| Error(StatusCode::UNPROCESSABLE_ENTITY, e);
+    let body = json_body(&headers, body).await?;
+    let wanted: ToSend = serde_json::from_slice(&body).map_err(|e| refused(format!("Not a value to send: {e}")))?;
+    if !app.with_settings(|s| s.radio && s.transmit) {
+        return Err(Error(StatusCode::CONFLICT, "This device is not set to transmit".into()));
+    }
+    let measured = Measurement {
+        // Limited to what the type holds. The schedule refuses what no sensor sends.
+        temp_x100: (wanted.temperature * 100.0).round() as i16,
+        battery_low: Some(wanted.battery_low),
+        ..Measurement::default()
+    };
+    app.with_schedule(|s| s.set(wanted.id, measured, wanted.keep, uptime_ms()))
+        .map_err(refused)?;
+    ok(json!({}))
+}
+
+async fn stop_sending(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<String>) -> Reply {
+    admin(&app, &headers)?;
+    match id.parse() {
+        Ok(id) if app.with_schedule(|s| s.remove(id)) => ok(json!({})),
+        _ => Err(Error(StatusCode::NOT_FOUND, "No such sensor is sent".into())),
+    }
+}
+
+async fn sending(State(app): State<Arc<App>>) -> Reply {
+    let now = uptime_ms();
+    let list: Vec<_> = app.with_schedule(|s| {
+        let value = |s: &Sending| {
+            json!({
+                "id": s.id,
+                "temperature": s.measured.celsius(),
+                "battery_low": s.measured.battery_low,
+                "keep": s.keep,
+                "age_s": now.saturating_sub(s.updated_ms) / 1000,
+                "next_s": s.due_ms.saturating_sub(now) / 1000,
+                "sent": s.sent,
+            })
+        };
+        s.list().iter().map(value).collect()
+    });
+    ok(json!({ "sending": list }))
 }
 
 async fn settings(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {

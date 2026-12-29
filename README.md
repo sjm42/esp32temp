@@ -211,6 +211,33 @@ sends, together with its channel if that matters. `XX` stands for any ID, so tha
 - **A neighbour's sensor** on the same channel, or any Rubicson one, would be taken for yours. Except for Emax, there are only
   256 different IDs, so even a permanent one can be the same by chance.
 
+## Transmitting
+
+Experimental: the same hardware can act as wireless sensors, for the display of a bought set or for another esp32temp. A device
+either receives or transmits. Turn on "Transmit instead of receiving" in Settings, or send `{"transmit": true}` as a setting.
+
+<a href="docs/transmitting.jpg"><img src="docs/transmitting.jpg" width="600" alt="Two displays with the outdoor temperature 12.3 °C from an ESP32"></a>
+
+*A Clas Ohlson 36-6720 and a Suomen Lämpömittari 7350, both with the outdoor temperature sent by an ESP32-C3.*
+
+So far it acts as Rubicson sensors only. Values come from the Transmit page, which takes the place of Listen, or over the REST API:
+
+```sh
+curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -d '{"id": "rubicson-5A", "temperature": 21.5}' http://esp32temp-47b504.local/api/v1/transmit
+```
+
+A new sensor is sent at once and then every 57 s, like the real one, with the latest value. `"battery_low": true` sets its battery
+bit. Up to 4 sensors can be sent, each with an ID that no real sensor nearby has.
+
+**A value older than 10 minutes is not sent any more,** so that a display cannot show it for good. One from the Transmit page,
+or with `"keep": true`, is sent until it is stopped. Values are not kept over a restart.
+
+**To pair a display,** take the batteries out of its own sensor, so that it cannot choose that one. Then take those of the display
+out for a moment, and put them back while a value is sent. The two displays in the picture followed each new value and the battery
+state. At -50 °C the Suomen Lämpömittari shows LL.L. The Clas Ohlson works although its own sensor uses the
+[Bresser protocol](#bresser-protocol), probably as that sends every reading as a Nexus too.
+
 ## REST API
 
 | Request                         | Token | Purpose                                                              |
@@ -221,6 +248,9 @@ sends, together with its channel if that matters. `XX` stands for any ID, so tha
 | `GET /api/v1/heard?since=<n>`   |       | The latest packets heard, accepted or not                            |
 | `GET /api/v1/log`               | yes   | The log as it is written, after the last 6 KB of it. For three readers |
 | `POST /api/v1/receiver`         | yes   | `{"mode": "raw"}`: switches the [mode](#radio-modes) of the receiver |
+| `GET /api/v1/transmit`          |       | What is [sent](#transmitting), and how old it is                     |
+| `POST /api/v1/transmit`         | yes   | `{"id": "rubicson-5A", "temperature": 21.5}`: a value to send       |
+| `DELETE /api/v1/transmit/rubicson-5A` | yes | Stops sending it                                                 |
 | `GET /api/v1/settings`          | yes   | Settings without secrets                                             |
 | `GET /api/v1/settings/secrets`  | yes   | The Wi-Fi and MQTT passwords                                         |
 | `PATCH /api/v1/settings`        | yes   | Changes what is named; the reply says whether the device restarts    |
@@ -514,6 +544,7 @@ lengths are printed as rejected.
 |-------------------------------|------------------------------------------------------------|
 | `src/decoder.rs`              | Pulses to readings                                         |
 | `src/fsk.rs`                  | The same for FSK                                           |
+| `src/transmit.rs`             | Readings to pulses, and when to send them                  |
 | `src/ds18b20.rs`              | DS18B20 data format                                        |
 | `src/sensor.rs`               | Sensor IDs and what all sensors have in common             |
 | `src/registry.rs`             | What was heard, and the latest reading of each sensor      |
@@ -524,8 +555,9 @@ lengths are printed as rejected.
 | `src/device/board.rs`         | Pins of the supported boards                               |
 | `src/device/wired.rs`         | Reads the DS18B20; `onewire.rs` wraps ESP-IDF's driver     |
 | `src/device/edges.rs`         | Timestamps GDO0 edges in an ESP-IDF interrupt handler      |
-| `src/device/radio.rs`         | CC1101 registers, tuning and RSSI                          |
+| `src/device/radio.rs`         | CC1101 registers, tuning, RSSI and sending                 |
 | `src/device/snooper.rs`       | Receive loop and its modes                                 |
+| `src/device/transmitter.rs`   | Send loop                                                  |
 | `src/device/console.rs`       | Keys and settings over USB serial                          |
 | `src/device/logging.rs`       | Log lines with date and time, on USB and kept for the network |
 | `src/device/crash.rs`         | Keeps the reason for a crash over the restart, for the log |

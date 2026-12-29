@@ -26,7 +26,7 @@ impl Console {
                     Err(e) => warn!("Settings not changed: {e}"),
                 }
             } else if !matches!(key, b'\r' | b'\n') && app.keys.send(key).is_err() {
-                info!("The radio is off. Settings can be sent as one line of JSON.");
+                info!("There is no receiver to take keys. Settings can be sent as one line of JSON.");
             }
         }
     }
