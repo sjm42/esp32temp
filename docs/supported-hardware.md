@@ -9,6 +9,7 @@
 | [Biltema 84-0871](#biltema-84-0871)                         | 433 MHz, temperature and humidity | [Prologue](../README.md#prologue-protocol)      | 1-2-3          | Often changes             |
 | [Bright 021295 (Jula)](#bright-021295-jula)                 | 433 MHz, temperature              | [Rubicson](../README.md#rubicson-protocol)      | None           | **Changes**               |
 | [Clas Ohlson 36-6720](#clas-ohlson-36-6720)                 | 433 MHz, temperature              | [Bresser](../README.md#bresser-protocol)        | None           | Stays the same            |
+| [Clas Ohlson 36-6726](#clas-ohlson-36-6726)                 | 433 MHz, temperature and humidity | [Bresser](../README.md#bresser-protocol)        | 1-2-3          | Stays the same            |
 | [Clas Ohlson 36-9236](#clas-ohlson-36-9236)                 | 433 MHz, temperature and humidity | [Nexus](../README.md#nexus-protocol)            | 1-2-3          | Changes                   |
 | [Horisont 193002 (Rusta)](#horisont-193002-rusta)           | 433 MHz, temperature              | [Rubicson](../README.md#rubicson-protocol)      | None           | **Changes**               |
 | [Horisont 193006 (Rusta)](#horisont-193006-rusta)           | 433 MHz, temperature and humidity | [Emax](../README.md#emax-protocol)              | 1-2-3          | Changes                   |
@@ -28,6 +29,7 @@ them:
 | Auriol 4-LD5210          | 1-2-3          | Stays the same            | `auriol-8B`     | Any      |
 | Biltema 84-0807          | 1-2-3          | Stays the same            | `gtwt03-1-59`   | Any      |
 | Clas Ohlson 36-6720      | None           | Stays the same            | `bresser-1-47`  | Any      |
+| Clas Ohlson 36-6726      | 1-2-3          | Stays the same            | `bresser-2-E0`  | Any      |
 | Biltema 84-0820, 84-0871 | 1-2-3          | Often changes             | `prologue-1-XX` | 3 in all |
 | Clas Ohlson 36-9236      | 1-2-3          | Changes                   | `nexus-1-XX`    | 3        |
 | Horisont 193006 (Rusta)  | 1-2-3          | Changes                   | `emax-1-XX`     | 3        |
@@ -58,15 +60,15 @@ Prices in Finnish web shops on 2026-12-27:
 | Biltema 84-0871 | Sensor | [Biltema](https://www.biltema.fi/toimisto---tekniikka/saaasemat/lisaanturi-tuotteeseen-84-0865-2000050833) | 9.95 € |
 | Bright 021295 | Sensor and display | [Jula](https://www.jula.fi/catalog/koti/kuluttajaelektroniikka/lampomittarit-ja-saaasemat/digitaaliset-lampomittarit/sisa-ulkolampomittari-021295/) | 9.99 € |
 | Clas Ohlson 36-6720 | Sensor and display | Clas Ohlson: [36-6720](https://www.clasohlson.com/fi/Langaton-ulko--sisalampomittari/p/36-6720), [36-6720-1](https://www.clasohlson.com/fi/Langaton-ulko--sisalampomittari/p/36-6720-1) (black) | 14.99 € |
+| Clas Ohlson 36-6726 | Sensor | [Clas Ohlson](https://www.clasohlson.com/fi/Lampotila-anturi---kosteusmittari/p/36-6726) | 9.99 € |
 | Clas Ohlson 36-9236 | Sensor | [Clas Ohlson](https://www.clasohlson.com/fi/Lampotila-anturi---kosteusanturi-saaasemaan/p/36-9236) | 9.99 € |
 | Horisont 193002 | Sensor and display | [Rusta](https://www.rusta.com/fi-fi/keittio-ja-koti/sahko-ja-ilma/lampomittarit-ja-saaasemat/lampomittari-183501250101) | 9.99 €, normally 12.99 € |
 | Horisont 193006 | Sensor | [Rusta](https://www.rusta.com/fi-fi/keittio-ja-koti/sahko-ja-ilma/lampomittarit-ja-saaasemat/lisaanturi-183501270101) | 7.99 €, normally 9.99 € |
 | MTX Basic 86-01355 | Sensor and display | [Motonet](https://www.motonet.fi/tuote/mtx-basic-langaton-lampomittari-sisa-ja-ulkokayttoon?product=86-01355) | 9.99 € |
 | Suomen Lämpömittari 7350 | Sensor and display | [Verkkokauppa.com](https://www.verkkokauppa.com/fi/product/304688/Suomen-Lampomittari-7350-langaton-sisa-ulkolampomittari-valk) | 19.99 € |
 
-Clas Ohlson also sells a sensor alone, [36-6726](https://www.clasohlson.com/fi/Lampotila-anturi---kosteusmittari/p/36-6726), for 9.99 €. The shop says that it
-is compatible with the 36-6720. If it sends the same, it would be the best one to buy: the ID of the 36-6720 is permanent, so
-any number of them can be used. **It has not been tested yet.**
+**The [Clas Ohlson 36-6726](#clas-ohlson-36-6726) is the one to buy:** it measures humidity, its ID is permanent, so that any
+number of them can be used, and its channel switch helps if two should have the same ID.
 
 ## In a freezer
 
@@ -224,6 +226,38 @@ in the Nexus protocol as well, which the firmware leaves out.
 | <a href="hardware/clas-ohlson-36-6720-package.jpg"><img src="hardware/clas-ohlson-36-6720-package.jpg" height="200" alt="Package"></a> | <a href="hardware/clas-ohlson-36-6720-package-back.jpg"><img src="hardware/clas-ohlson-36-6720-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/clas-ohlson-36-6720-front.jpg"><img src="hardware/clas-ohlson-36-6720-front.jpg" height="200" alt="Display and sensor"></a> | <a href="hardware/clas-ohlson-36-6720-back.jpg"><img src="hardware/clas-ohlson-36-6720-back.jpg" height="200" alt="Back"></a> |
 | :---: | :---: | :---: | :---: |
 | Package | Back of the package | Display and sensor | Back |
+
+## Clas Ohlson 36-6726
+
+Sold as **"Extra Temperature Sensor/Hygrometer"**, "Lämpötila-anturi/kosteusmittari" in Finnish. It is an additional sensor for the
+hygrometer **Clas Ohlson 36-6725** and the weather stations **36-6724** and **36-6832**, without a display. The label also calls it
+E0666TH. It looks like the sensor of the [36-6720](#clas-ohlson-36-6720), but has a channel switch and measures humidity.
+
+It uses the [Bresser protocol](../README.md#bresser-protocol), so its ID is written like `bresser-2-E0`. **Set it to channel 2 or 3,
+and the humidity is used as it is.** On channel 1, tick Humidity next to its name in Settings. Without that the humidity is left
+out there, as the 36-6720, which is always on channel 1, sends a wrong one.
+
+| Observed with two sensors |                                                                      |
+|---------------------------|----------------------------------------------------------------------|
+| Sends                     | Temperature in steps of 0.1 °F, humidity, battery state, channel     |
+| Interval                  | 114 s                                                                |
+| Channel                   | All three work. A change takes effect at the next transmission, without a restart |
+| ID                        | `E0` and `57`. **Stays the same when the batteries are replaced**, one of them after 7 minutes without, and on another channel |
+| Humidity                  | 30 % in a room with 30 to 35 %, and up to 93 % when breathed on. Back at 41 % after half an hour |
+| Low battery               | Reported below about 2 V, not with two cells of 1.27 V or at about 2.2 V. Nearly empty cells then failed while sending, before the part that the firmware uses, so that the sensor only went silent |
+
+| From the package and labels |                                                   |
+|-----------------------------|---------------------------------------------------|
+| Measures                    | Temperature and humidity                          |
+| Frequency                   | 433.92 MHz                                        |
+| Batteries                   | 2 x AA, not included                              |
+| Controls                    | Channel switch in the battery compartment         |
+| Batch                       | 26081338175                                       |
+| EAN                         | 7393173293298                                     |
+
+| <a href="hardware/clas-ohlson-36-6726-package.jpg"><img src="hardware/clas-ohlson-36-6726-package.jpg" height="200" alt="Package"></a> | <a href="hardware/clas-ohlson-36-6726-package-back.jpg"><img src="hardware/clas-ohlson-36-6726-package-back.jpg" height="200" alt="Back of the package"></a> | <a href="hardware/clas-ohlson-36-6726-package-side.jpg"><img src="hardware/clas-ohlson-36-6726-package-side.jpg" height="200" alt="Side of the package"></a> | <a href="hardware/clas-ohlson-36-6726-front.jpg"><img src="hardware/clas-ohlson-36-6726-front.jpg" height="200" alt="Front"></a> | <a href="hardware/clas-ohlson-36-6726-back.jpg"><img src="hardware/clas-ohlson-36-6726-back.jpg" height="200" alt="Back"></a> | <a href="hardware/clas-ohlson-36-6726-battery-compartment.jpg"><img src="hardware/clas-ohlson-36-6726-battery-compartment.jpg" height="200" alt="Channel switch"></a> |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| Package | Back of the package | Side of the package | Front | Back | Channel switch |
 
 ## Clas Ohlson 36-9236
 

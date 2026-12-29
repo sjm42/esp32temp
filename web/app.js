@@ -182,7 +182,7 @@ async function showSensors() {
 function heardRow(item) {
   const { reading } = item;
   const main = reading
-    ? `${degrees(reading.temperature)}, ${reading.humidity == null ? "" : `${reading.humidity} %, `}${reading.id}, channel ${reading.channel}`
+    ? `${degrees(reading.temperature)}, ${reading.humidity == null ? "" : `${reading.humidity} %, `}${reading.humidity_unverified == null ? "" : `${reading.humidity_unverified} % (unverified), `}${reading.id}, channel ${reading.channel}`
       + (reading.battery_low ? ", battery low" : "") + (reading.button ? ", button" : "")
     : `Not accepted: ${item.rejected}`;
   const name = item.name ? [make("b", { className: "name", textContent: item.name }), " "] : [];
@@ -283,7 +283,8 @@ async function addHeard(id) {
   if (!name) return;
   const { sensors } = await api("settings");
   await api("settings", "PATCH", { sensors: [...sensors, { id, name }] });
-  notify(`${name} is added` + (status.accept_any ? ". Any other sensor is still accepted too; see Settings." : "."));
+  notify(`${name} is added` + (status.accept_any ? ". Any other sensor is still accepted too; see Settings." : ".")
+    + (humidityUnverified(id) ? " Its humidity is left out until you tick it in Settings." : ""));
   await showNames();
 }
 
@@ -316,6 +317,8 @@ async function askReplace(reading) {
     const place = sensors.find((sensor) => sensor.id === old);
     if (!place) throw new Error(`${old} is no longer in the list`);
     place.id = id;
+    // These keep their ID, so it is another sensor.
+    delete place.humidity;
     await api("settings", "PATCH", { sensors });
     notify(`${place.name} is now ${id}.`);
     await showNames();
@@ -323,12 +326,21 @@ async function askReplace(reading) {
   dialog.showModal();
 }
 
-function sensorRow({ id = "", name = "" } = {}) {
+/** Some sensors of this kind send a wrong humidity. They have no channel switch and are always on channel 1. */
+function humidityUnverified(id) {
+  return /^\s*bresser-1-/i.test(id);
+}
+
+function sensorRow({ id = "", name = "", humidity = false } = {}) {
   const remove = make("button", { type: "button", textContent: "Remove" });
+  const tick = make("label", { className: "choice", hidden: !humidityUnverified(id) },
+    make("input", { type: "checkbox", checked: humidity }), " Humidity");
   const row = make("tr", {},
     make("td", {}, make("input", { value: id, maxLength: 32, required: true, spellcheck: false, placeholder: "auriol-8B", ariaLabel: "Sensor ID" })),
-    make("td", {}, make("input", { value: name, maxLength: 32, required: true, placeholder: "Freezer", ariaLabel: "Sensor name" })),
+    make("td", {}, make("input", { value: name, maxLength: 32, required: true, placeholder: "Freezer", ariaLabel: "Sensor name" }), tick),
     make("td", {}, remove));
+  const input = row.querySelector("input");
+  input.addEventListener("input", () => { tick.hidden = !humidityUnverified(input.value); });
   remove.addEventListener("click", () => { row.remove(); showTable(); });
   return row;
 }
@@ -442,8 +454,8 @@ async function saveSettings() {
     wired: { interval_s: Number(el("wired_interval_s").value), retries: Number(el("wired_retries").value) },
     accept_any: el("accept_any").checked,
     sensors: [...el("sensorRows").children].map((row) => {
-      const [id, name] = row.querySelectorAll("input");
-      return { id: id.value.trim(), name: name.value.trim() };
+      const [id, name, humidity] = row.querySelectorAll("input");
+      return { id: id.value.trim(), name: name.value.trim(), humidity: humidity.checked && humidityUnverified(id.value) };
     }),
     mqtt: { enabled: el("mqtt_enabled").checked, discovery: el("mqtt_discovery").checked, verify: el("mqtt_verify").checked },
     wifi: {},

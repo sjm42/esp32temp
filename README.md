@@ -50,7 +50,8 @@ Version 3 joins two projects: esp32temp 2 for the wired sensors, and esp32auriol
 
 - **DS18B20** 1-Wire sensors on any free pin
 - **Auriol 4-LD5210** temperature and humidity sensors, received with a CC1101 433 MHz radio
-- **Bresser 3CH** compatible temperature sensors, such as Clas Ohlson 36-6720, with the same radio
+- **Bresser 3CH** compatible temperature sensors, such as Clas Ohlson 36-6720, and 36-6726 with humidity too, with the same
+  radio
 - **Emax** compatible temperature and humidity sensors, such as Horisont 193006 (Rusta), with the same radio although they
   use FSK
 - **Globaltronics GT-WT-03** compatible temperature and humidity sensors, such as Biltema 84-0807, with the same radio
@@ -163,6 +164,9 @@ of this one was weak, at -79 dBm.
 **To tell which sensor is which,** add them one at a time, before the next one has batteries. If they are all running already:
 
 - Compare the temperature and humidity with the sensor's display.
+- "Unverified" after the humidity of a Bresser means that some of those on channel 1 send a wrong one. If yours has a channel
+  switch, move it to channel 2 or 3, where the humidity is always used. Otherwise see if it rises when you breathe on the
+  sensor, and tick **Humidity** next to its name in Settings. Without that it is not passed on.
 - Hold it in your hand or breathe on it, and see which temperature rises.
 - Press TX, if it has that button. It sends at once, and Listen shows "button".
 - Move it to another channel, if it has a switch.
@@ -182,8 +186,8 @@ When a sensor has another ID after a battery change, or another one takes its pl
 2. Choose the sensor that it replaces. The one silent for the longest time is suggested.
 
 The new one takes over the name, and with it the MQTT topic and the entities and history in Home Assistant. It can be of any
-model. If it does not measure humidity, only that entity is removed. For a wired sensor, change the ID under Names in Settings
-and keep the name.
+model. If it does not measure humidity, only that entity is removed. For a Bresser on channel 1, tick Humidity again. For a wired
+sensor, change the ID under Names in Settings and keep the name.
 
 ### IDs
 
@@ -366,7 +370,7 @@ A reading is accepted if at least 3 packets of a burst are identical, the consta
 
 ## Bresser protocol
 
-Sent by the Clas Ohlson 36-6720, and originally by the Bresser 3CH. The pulses are nearly those of the
+Sent by the Clas Ohlson 36-6720 and 36-6726, and originally by the Bresser 3CH. The pulses are nearly those of the
 [GT-WT-03](#gt-wt-03-protocol), and the packets have the same length. The check byte tells which one it is.
 
 | Bits | Field              | Observed with a Clas Ohlson 36-6720                      |
@@ -376,14 +380,19 @@ Sent by the Clas Ohlson 36-6720, and originally by the Bresser 3CH. The pulses a
 | 1    | Test button        | 0                                                        |
 | 2    | Channel            | 1                                                        |
 | 12   | Temperature        | Tenths of a degree Fahrenheit, plus 900. Matches the display after conversion to Celsius |
-| 8    | Humidity in %      | Wrong: 10 to 14 in a room with 30 %, and lower when breathed on. Left out |
+| 8    | Humidity in %      | Wrong: 10 to 14 in a room with 30 %, and lower when breathed on. Right from a 36-6726, see below |
 | 8    | Check byte         | Sum of the four bytes before it                          |
 | 1    | None               | 0                                                        |
 
-The Clas Ohlson 36-6720 sends each reading twice: first some 10 packets of the [Nexus protocol](#nexus-protocol), and 0.9 s
-later some 24 of this one, with the same ID, temperature and humidity byte in all of 262 cases. The first ones usually have 16
-zeros after their 36 bits. Only the others are used, as they have a check byte, and Listen leaves out the first ones when the
-others arrive within 3 s. Before that, a new sensor can show up as a Nexus for a second.
+The Clas Ohlson 36-6726 sends the same, with a channel of 1 to 3 from its switch and a humidity that is right: 30 % in the same
+room, and up to 93 % when breathed on. Only the channel can tell the two models apart: a 36-6720 has no switch and is always on
+channel 1. So the humidity is always passed on from channels 2 and 3, but from channel 1 only for sensors that have
+`"humidity": true` in the settings. Otherwise the API has it as `humidity_unverified` under `heard`, and nowhere else.
+
+Both send each reading twice: first some 10 packets of the [Nexus protocol](#nexus-protocol), and 0.9 s later some 24 of this
+one, with the same ID, temperature and humidity byte in all of 262 cases from a 36-6720. The first ones usually have 16 zeros
+after their 36 bits. Only the others are used, as they have a check byte, and Listen leaves out the first ones when the others
+arrive within 3 s. Before that, a new sensor can show up as a Nexus for a second.
 
 What is "known" is from the description in [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/bresser_3ch.c).
 

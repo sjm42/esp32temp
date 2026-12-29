@@ -8,7 +8,7 @@ use crate::{
     decoder::{Bits, Reading, Reject},
     rfc3339,
     sensor::{Measurement, Model, SensorId},
-    settings::Settings,
+    settings::{NamedSensor, Settings},
 };
 
 /// For radio sensors. They send every 57 to 79 s, so this is some eight missed transmissions.
@@ -60,6 +60,8 @@ pub struct Published {
     /// What it is called in MQTT and ESPHome: by its name in the settings, otherwise by its ID.
     pub key: String,
     pub name: String,
+    /// Whether it has a humidity that is passed on.
+    pub humidity: bool,
     pub online: bool,
     pub age_s: Option<u64>,
     /// None if a listed sensor has not been heard since the start.
@@ -199,11 +201,16 @@ impl Registry {
     /// any is accepted. Names always come from the settings.
     pub fn published(&self, settings: &Settings, now_s: u64) -> Vec<Published> {
         let all = || self.wired.iter().chain(&self.radio);
-        let entry = |id: SensorId, named: Option<(&str, String)>| {
+        let entry = |id: SensorId, named: Option<(&NamedSensor, String)>| {
+            let humidity =
+                id.has_humidity() && (!id.humidity_unverified() || named.as_ref().is_some_and(|n| n.0.humidity));
             // One listed by itself is not also the one that `XX` stands for.
-            let sensor = all()
+            let mut sensor = all()
                 .find(|s| s.id == id || id.covers(s.id) && !settings.sensors.iter().any(|other| other.id == s.id))
                 .copied();
+            if let Some(sensor) = sensor.as_mut().filter(|_| !humidity) {
+                sensor.measured.humidity = None;
+            }
             let age_s = sensor.map(|s| now_s.saturating_sub(s.at_s));
             let limit = if id.wired() {
                 settings.wired.offline_after_s()
@@ -211,18 +218,19 @@ impl Registry {
                 OFFLINE_AFTER_S
             };
             let (name, key) =
-                named.map_or_else(|| (default_name(id), id.to_string()), |(name, key)| (name.into(), key));
+                named.map_or_else(|| (default_name(id), id.to_string()), |(s, key)| (s.name.clone(), key));
             Published {
                 id,
                 key,
                 name,
+                humidity,
                 online: age_s.is_some_and(|age| age <= limit),
                 age_s,
                 sensor,
             }
         };
         let named = settings.sensors.iter().zip(settings.keys());
-        let mut out: Vec<_> = named.map(|(s, key)| entry(s.id, Some((&s.name, key)))).collect();
+        let mut out: Vec<_> = named.map(|(s, key)| entry(s.id, Some((s, key)))).collect();
         let listed = |id| settings.sensors.iter().any(|s| s.id.covers(id));
         let mut others: Vec<_> = all().map(|s| s.id).collect();
         others.retain(|id| (id.wired() || settings.accept_any) && !listed(*id));
@@ -236,7 +244,8 @@ impl Registry {
         json_list(
             format!("{{\"seq\":{},\"heard\":[", self.seq),
             self.heard.iter().take_while(|h| h.seq > since).map(|h| {
-                let name = h.result.ok().and_then(|r| given_name(settings, r.sensor()));
+                let named = h.result.ok().and_then(|r| given(settings, r.sensor()));
+                let trusted = named.is_some_and(|s| s.humidity);
                 json!({
                     "seq": h.seq,
                     "age_s": now_s.saturating_sub(h.at_s),
@@ -247,10 +256,10 @@ impl Registry {
                     "repeats": h.repeats,
                     "copies": h.copies,
                     "rssi_dbm": h.dbm,
-                    "reading": h.result.ok().map(reading_json),
+                    "reading": h.result.ok().map(|r| reading_json(r, trusted)),
                     "rejected": h.result.err().map(|e| e.to_string()),
-                    "listed": name.is_some(),
-                    "name": name,
+                    "listed": named.is_some(),
+                    "name": named.map(|s| &s.name),
                 })
             }),
         )
@@ -274,12 +283,11 @@ pub fn sensors_json(list: &[Published]) -> Vec<String> {
     json_list("{\"sensors\":[".into(), list.iter().map(Published::json))
 }
 
-/// The name in the settings. That of the sensor itself comes before that of whichever is on its channel.
-fn given_name(settings: &Settings, id: SensorId) -> Option<&str> {
+/// Its entry in the settings. That of the sensor itself comes before that of whichever is on its channel.
+fn given(settings: &Settings, id: SensorId) -> Option<&NamedSensor> {
     let mut sensors = settings.sensors.iter();
     let own = sensors.clone().find(|s| s.id == id);
     own.or_else(|| sensors.find(|s| s.id.covers(id)))
-        .map(|s| s.name.as_str())
 }
 
 fn default_name(id: SensorId) -> String {
@@ -293,8 +301,16 @@ fn default_name(id: SensorId) -> String {
     }
 }
 
-fn reading_json(r: Reading) -> Value {
-    let mut value = measurement_json(&r.into());
+/// A humidity that may be wrong has a name of its own, unless the settings say that it is right.
+fn reading_json(r: Reading, trusted: bool) -> Value {
+    let mut measured = Measurement::from(r);
+    let unverified = measured
+        .humidity
+        .take_if(|_| r.sensor().humidity_unverified() && !trusted);
+    let mut value = measurement_json(&measured);
+    if let Some(humidity) = unverified {
+        value["humidity_unverified"] = humidity.into();
+    }
     value["id"] = r.sensor().to_string().into();
     value["button"] = r.button.into();
     if let Some(any) = r.sensor().any() {
@@ -346,7 +362,7 @@ impl Published {
 #[allow(clippy::unwrap_used)]
 pub(crate) mod tests {
     use super::*;
-    use crate::{decoder::Coding, settings::NamedSensor};
+    use crate::decoder::Coding;
 
     fn parse(pieces: &[String]) -> Value {
         serde_json::from_str(&pieces.concat()).unwrap()
@@ -406,6 +422,7 @@ pub(crate) mod tests {
                 .map(|id| NamedSensor {
                     id: radio(*id),
                     name: "Freezer".into(),
+                    humidity: false,
                 })
                 .collect(),
             ..Settings::default()
@@ -460,6 +477,7 @@ pub(crate) mod tests {
         s.sensors.push(NamedSensor {
             id: WIRED,
             name: "Boiler".into(),
+            humidity: false,
         });
         s.wired.interval_s = 10;
         assert_eq!(r.published(&s, 60)[0].name, "Boiler");
@@ -483,6 +501,7 @@ pub(crate) mod tests {
         let named = |id: &str, name: &str| NamedSensor {
             id: id.parse().unwrap(),
             name: name.into(),
+            humidity: false,
         };
         let mut s = listed(&[], false);
         s.sensors = vec![named("prologue-1-XX", "Balcony"), named("prologue-2-XX", "Sauna")];
@@ -529,6 +548,7 @@ pub(crate) mod tests {
         let named = |id: &str| NamedSensor {
             id: id.parse().unwrap(),
             name: id.into(),
+            humidity: false,
         };
         let mut s = listed(&[], false);
         s.sensors = vec![named("rubicson-0A"), named("rubicson-XX")];
@@ -641,6 +661,69 @@ pub(crate) mod tests {
         let mut registry = Registry::default();
         assert_eq!(id(registry.record(nexus(0, 0))), Ok(("nexus-1-2C".into(), None)));
         assert_eq!(id(registry.record(nexus(101, 0))), Err(Reject::Checksum));
+    }
+
+    /// As received from a Clas Ohlson 36-6726.
+    pub fn bresser(at_s: u64) -> Reception {
+        Reception {
+            bits: Bits {
+                value: 0x1C02D303F5A,
+                len: 41,
+                coding: Coding::Pulses,
+            },
+            ..reception(0, at_s)
+        }
+    }
+
+    #[test]
+    fn a_bressers_humidity_needs_the_setting() {
+        let mut r = Registry::default();
+        r.record(bresser(10)).unwrap();
+        let mut s = Settings::default();
+        let shown = |s: &Settings| {
+            let p = r.published(s, 20).remove(0);
+            let heard = parse(&r.heard_json(s, 0, 20))["heard"][0]["reading"].clone();
+            (
+                p.humidity,
+                p.json()["humidity"].clone(),
+                heard["humidity"].clone(),
+                heard["humidity_unverified"].clone(),
+            )
+        };
+        let (none, right) = (Value::Null, json!(31));
+        let hidden = (false, none.clone(), none.clone(), right.clone());
+        assert_eq!(shown(&s), hidden);
+        for id in ["bresser-1-E0", "bresser-1-XX"] {
+            s.sensors = serde_json::from_value(json!([{"id": id, "name": "Cellar"}])).unwrap();
+            assert_eq!(shown(&s), hidden);
+            s.sensors[0].humidity = true;
+            assert_eq!(shown(&s), (true, right.clone(), right.clone(), none.clone()));
+        }
+    }
+
+    /// As received from a Clas Ohlson 36-6726. Those with a wrong humidity cannot be on this channel.
+    #[test]
+    fn a_bressers_humidity_is_right_on_channel_2() {
+        let mut r = Registry::default();
+        let mut sent = bresser(10);
+        sent.bits.value = 0x0AE4D56A0F0;
+        r.record(sent).unwrap();
+        let mut s = Settings::default();
+        for sensors in [
+            json!([]),
+            json!([{"id": "bresser-2-57", "name": "Cellar"}]),
+            json!([{"id": "bresser-2-XX", "name": "Cellar"}]),
+        ] {
+            s.sensors = serde_json::from_value(sensors).unwrap();
+            let p = r.published(&s, 20).remove(0);
+            assert!(p.humidity);
+            assert_eq!(p.json()["humidity"], 80);
+            let heard = &parse(&r.heard_json(&s, 0, 20))["heard"][0]["reading"];
+            assert_eq!(
+                (&heard["humidity"], &heard["humidity_unverified"]),
+                (&json!(80), &Value::Null)
+            );
+        }
     }
 
     /// Received from a Clas Ohlson 36-6720 at 24.0 and 24.5 C.

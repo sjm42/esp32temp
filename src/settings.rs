@@ -76,6 +76,9 @@ pub struct Mqtt {
 pub struct NamedSensor {
     pub id: SensorId,
     pub name: String,
+    /// Its humidity is right. Only of use for the kinds that may send a wrong one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub humidity: bool,
 }
 
 /// What a name may not become: the device's own topics, and `wifi_signal` in ESPHome.
@@ -494,7 +497,8 @@ mod tests {
             second.sensors,
             [NamedSensor {
                 id: radio(0x8B),
-                name: "Freezer".into()
+                name: "Freezer".into(),
+                humidity: false,
             }]
         );
         assert_eq!(
@@ -615,7 +619,12 @@ mod tests {
     fn names_become_keys() {
         let key = |name: &str| {
             let id = radio(0x8B);
-            NamedSensor { id, name: name.into() }.key()
+            NamedSensor {
+                id,
+                name: name.into(),
+                humidity: false,
+            }
+            .key()
         };
         for (name, expected) in [
             ("Freezer", "freezer"),
@@ -677,6 +686,7 @@ mod tests {
             .map(|rom| NamedSensor {
                 id: SensorId::Wired(rom),
                 name: "x".repeat(32),
+                humidity: true,
             })
             .collect();
         assert!(serde_json::to_vec(&s).unwrap().len() < MAX_JSON - 1000);

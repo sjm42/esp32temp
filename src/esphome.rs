@@ -147,7 +147,7 @@ fn entities(view: &View) -> Vec<(Entity, State)> {
             .and_then(|s| s.measured.battery_low)
             .map_or(State::Missing, State::On);
         add(object(class), class, class, Some(("°C", 1)), false, temperature);
-        if p.id.has_humidity() {
+        if p.humidity {
             add(
                 object("humidity"),
                 "humidity",

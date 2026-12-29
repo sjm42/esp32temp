@@ -423,7 +423,7 @@ pub struct Reading {
     pub channel: u8,
     /// Tenths of a degree Celsius.
     pub temp_x10: i16,
-    /// None: the sensor does not measure it.
+    /// None: the sensor does not measure it. Some send a wrong one: see `SensorId::humidity_unverified`.
     pub humidity: Option<u8>,
     /// Bit 37, if sent.
     pub trailing: Option<bool>,
@@ -548,7 +548,8 @@ impl Reading {
 
     /// id:8 low:1 button:1 channel:2 temp:12 humidity:8 check:8 and one more bit
     ///
-    /// The humidity is left out: the only sensor known sends a wrong one, and does not claim to measure it.
+    /// The humidity is right from a Clas Ohlson 36-6726, and wrong from a 36-6720, which does not claim to measure it. Nothing
+    /// in the packet tells which one it is.
     fn parse_bresser(bits: Bits) -> Result<Self, Reject> {
         if bits.len != BRESSER_BITS {
             return Err(Reject::Length(bits.len));
@@ -565,6 +566,7 @@ impl Reading {
         if !(-500..=700).contains(&temp_x10) {
             return Err(Reject::Temperature(temp_x10));
         }
+        let humidity = field(9, 8) as u8;
         Ok(Self {
             model: Model::Bresser,
             id: field(33, 8),
@@ -572,7 +574,7 @@ impl Reading {
             button: field(31, 1) == 1,
             channel,
             temp_x10,
-            humidity: None,
+            humidity: (humidity <= 100).then_some(humidity),
             trailing: None,
         })
     }
@@ -678,7 +680,12 @@ impl fmt::Display for Reading {
             f32::from(self.temp_x10) / 10.0,
         )?;
         if let Some(humidity) = self.humidity {
-            write!(f, " humidity {humidity} %")?;
+            let doubt = if self.sensor().humidity_unverified() {
+                " (unverified)"
+            } else {
+                ""
+            };
+            write!(f, " humidity {humidity} %{doubt}")?;
         }
         write!(
             f,
@@ -1012,11 +1019,11 @@ mod tests {
     /// Received from a Clas Ohlson 36-6720 when its display showed 23.6 and 24.5 C.
     #[test]
     fn accepts_captures_from_a_bresser() {
-        for (value, temp_x10) in [
-            (0x16A2CD81C8A, 236),
-            (0x16A2CE81C9A, 240),
-            (0x16A2CFA1CAC, 245),
-            (0x16A2D0C1ABC, 250),
+        for (value, temp_x10, humidity) in [
+            (0x16A2CD81C8A, 236, 14),
+            (0x16A2CE81C9A, 240, 14),
+            (0x16A2CFA1CAC, 245, 14),
+            (0x16A2D0C1ABC, 250, 13),
         ] {
             let sent = Bits { value, ..GTWT03 };
             assert_eq!(decode(&transmit(sent, 20))[0].best(), Some((sent, 20)));
@@ -1024,7 +1031,7 @@ mod tests {
             assert_eq!(r.sensor().to_string(), "bresser-1-B5");
             assert_eq!(
                 (r.channel, r.temp_x10, r.humidity, r.button, r.battery_ok),
-                (1, temp_x10, None, false, true)
+                (1, temp_x10, Some(humidity), false, true)
             );
             for bit in 1..41 {
                 let damaged = Bits {
@@ -1104,6 +1111,23 @@ mod tests {
         assert!(!decoder.idle());
         assert!(decoder.flush().is_some());
         assert!(decoder.idle());
+    }
+
+    /// Received from two Clas Ohlson 36-6726 on all channels, some of them after they were breathed on.
+    #[test]
+    fn accepts_captures_from_a_bresser_with_humidity() {
+        for (value, id, temp_x10, humidity) in [
+            (0x1C02D303F5A, "bresser-1-E0", 260, 31),
+            (0x1C02D1A9BA0, "bresser-1-E0", 254, 77),
+            (0x0AE2D42B8D4, "bresser-1-57", 265, 92),
+            (0x0AE4D56A0F0, "bresser-2-57", 271, 80),
+            (0x0AE6D62B732, "bresser-3-57", 274, 91),
+        ] {
+            let r = Reading::accept(Bits { value, ..GTWT03 }, 20).unwrap();
+            assert_eq!(r.sensor().to_string(), id);
+            assert_eq!((r.temp_x10, r.humidity, r.battery_ok), (temp_x10, Some(humidity), true));
+            assert_eq!(r.to_string().contains("(unverified)"), r.channel == 1);
+        }
     }
 
     /// Runs of equal bits are where one kind of gaps can be taken for the other.

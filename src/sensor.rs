@@ -130,8 +130,19 @@ impl SensorId {
 
     pub fn has_humidity(self) -> bool {
         match self {
-            Self::Radio(model, _) | Self::Any(model, _) => !matches!(model, Model::Rubicson | Model::Bresser),
+            Self::Radio(model, _) | Self::Any(model, _) => model != Model::Rubicson,
             Self::Wired(_) => false,
+        }
+    }
+
+    /// Whether some sensors of this kind send a wrong humidity. It is then passed on only if the settings say so.
+    ///
+    /// Those Bresser compatible ones have no channel switch and are always on channel 1.
+    pub fn humidity_unverified(self) -> bool {
+        match self {
+            Self::Radio(Model::Bresser, id) => id >> CHANNEL_SHIFT == 1,
+            Self::Any(Model::Bresser, channel) => channel == Some(1),
+            _ => false,
         }
     }
 

@@ -57,12 +57,28 @@ const ENTITIES: [Entity; 5] = [
     ("sensor", "last_heard", "Last heard", "timestamp", "", "", true),
 ];
 
-/// What a kind of sensor has. The wired ones send nothing but the temperature.
-fn entities(id: SensorId) -> impl Iterator<Item = &'static Entity> {
+/// What decides which entities a sensor has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Kind {
+    pub id: SensorId,
+    pub humidity: bool,
+}
+
+impl From<&Published> for Kind {
+    fn from(p: &Published) -> Self {
+        Self {
+            id: p.id,
+            humidity: p.humidity,
+        }
+    }
+}
+
+/// The wired ones send nothing but the temperature.
+fn entities(kind: Kind) -> impl Iterator<Item = &'static Entity> {
     ENTITIES.iter().filter(move |e| match e.1 {
         "temperature" | "last_heard" => true,
-        "humidity" => id.has_humidity(),
-        _ => !id.wired(),
+        "humidity" => kind.humidity,
+        _ => !kind.id.wired(),
     })
 }
 
@@ -98,7 +114,7 @@ impl Topics<'_> {
         let key = &sensor.key;
         let mut out = Vec::new();
         if discovery {
-            out.extend(entities(sensor.id).map(|entity| Message {
+            out.extend(entities(sensor.into()).map(|entity| Message {
                 topic: self.discovery(entity.0, key, entity.1),
                 payload: self.discovery_config(sensor, entity).to_string(),
             }));
@@ -122,9 +138,9 @@ impl Topics<'_> {
     }
 
     /// Removes what is retained for a sensor, but not what `successor`, now known by the same key, sends too.
-    pub fn removal(&self, key: &str, id: SensorId, successor: Option<SensorId>) -> Vec<Message> {
+    pub fn removal(&self, key: &str, kind: Kind, successor: Option<Kind>) -> Vec<Message> {
         let kept = |e: &Entity| successor.is_some_and(|new| entities(new).any(|other| other.1 == e.1));
-        let mut topics: Vec<_> = entities(id)
+        let mut topics: Vec<_> = entities(kind)
             .filter(|e| !kept(e))
             .map(|e| self.discovery(e.0, key, e.1))
             .collect();
@@ -186,7 +202,7 @@ mod tests {
     use crate::{
         registry::{
             Registry,
-            tests::{WIRED, radio, reception, rubicson},
+            tests::{WIRED, bresser, radio, reception, rubicson},
         },
         settings::Settings,
     };
@@ -195,6 +211,13 @@ mod tests {
         root: "esp32temp",
         device: "47b504",
     };
+
+    fn kind(id: SensorId) -> Kind {
+        Kind {
+            id,
+            humidity: id.has_humidity(),
+        }
+    }
 
     fn heard() -> Published {
         let mut r = Registry::default();
@@ -263,7 +286,7 @@ mod tests {
         assert_eq!(state, json!({"temperature": 21.06, "last_heard": null}));
         let config: Value = serde_json::from_str(&messages[0].payload).unwrap();
         assert_eq!(config["device"]["model"], "DS18B20");
-        assert_eq!(TOPICS.removal("boiler", WIRED, None).len(), 4);
+        assert_eq!(TOPICS.removal("boiler", kind(WIRED), None).len(), 4);
     }
 
     #[test]
@@ -281,7 +304,7 @@ mod tests {
                    "last_heard": "2026-12-24T23:59:59Z"})
         );
         let topics: Vec<_> = messages.into_iter().map(|m| m.topic).collect();
-        let removed = TOPICS.removal("rubicson-FB", "rubicson-FB".parse().unwrap(), None);
+        let removed = TOPICS.removal("rubicson-FB", kind("rubicson-FB".parse().unwrap()), None);
         assert!(removed.iter().map(|m| &m.topic).eq(&topics));
     }
 
@@ -289,7 +312,7 @@ mod tests {
     fn removal_covers_every_message() {
         let mut sent: Vec<_> = TOPICS.messages(&heard(), true).into_iter().map(|m| m.topic).collect();
         let mut removed: Vec<_> = TOPICS
-            .removal("auriol-8B", radio(0x8B), None)
+            .removal("auriol-8B", kind(radio(0x8B)), None)
             .into_iter()
             .map(|m| m.topic)
             .collect();
@@ -316,8 +339,8 @@ mod tests {
             new[0],
             "homeassistant/sensor/esp32temp_47b504_jaakaappi/temperature/config"
         );
-        let rubicson: SensorId = "rubicson-FB".parse().unwrap();
-        let removed = TOPICS.removal("jaakaappi", radio(0x8B), Some(rubicson));
+        let rubicson = kind("rubicson-FB".parse().unwrap());
+        let removed = TOPICS.removal("jaakaappi", kind(radio(0x8B)), Some(rubicson));
         let removed: Vec<_> = removed.into_iter().map(|m| m.topic).collect();
         assert_eq!(
             removed,
@@ -325,6 +348,40 @@ mod tests {
         );
         let left: Vec<_> = old.into_iter().filter(|topic| !removed.contains(topic)).collect();
         assert_eq!(left, new);
-        assert!(TOPICS.removal("jaakaappi", rubicson, Some(radio(0x8B))).is_empty());
+        assert!(
+            TOPICS
+                .removal("jaakaappi", rubicson, Some(kind(radio(0x8B))))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_bressers_humidity_comes_and_goes_with_the_setting() {
+        let mut r = Registry::default();
+        r.record(bresser(10)).unwrap();
+        let mut s = Settings::default();
+        s.sensors = serde_json::from_value(json!([{"id": "bresser-1-E0", "name": "Cellar"}])).unwrap();
+        let without = r.published(&s, 20).remove(0);
+        s.sensors[0].humidity = true;
+        let with = r.published(&s, 20).remove(0);
+        let count = |p| {
+            let messages = TOPICS.messages(p, true);
+            messages
+                .iter()
+                .filter(|m| m.topic.contains("humidity") || m.payload.contains("\"humidity\":31"))
+                .count()
+        };
+        assert_eq!((count(&without), count(&with)), (0, 2));
+        let removed = TOPICS.removal("cellar", (&with).into(), Some((&without).into()));
+        assert_eq!(removed.len(), 1);
+        assert_eq!(
+            removed[0].topic,
+            "homeassistant/sensor/esp32temp_47b504_cellar/humidity/config"
+        );
+        assert!(
+            TOPICS
+                .removal("cellar", (&without).into(), Some((&with).into()))
+                .is_empty()
+        );
     }
 }

@@ -126,6 +126,9 @@
             <button type="button" id="addSensor">Add a sensor</button>
             <p class="hint">The overview shows the ID of each sensor. The Listen page can add a wireless one for you, or put
               it in the place of another. For a wired one, change the ID here and keep the name.</p>
+            <p class="hint">Humidity: some Bresser compatible sensors measure it, such as the Clas Ohlson 36-6726. Others send a
+              wrong value, such as the 36-6720. Tick it if the unverified value on the Listen page is right. On channels 2 and 3 it is
+              always used, as those that send a wrong one are on channel 1.</p>
             <p class="hint">MQTT topics and the entities in Home Assistant follow the names. A new name makes new ones.</p>
           </article>
 

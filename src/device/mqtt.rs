@@ -10,8 +10,7 @@ use std::{
 };
 
 use esp32temp::{
-    publish::{Message, Topics},
-    sensor::SensorId,
+    publish::{Kind, Message, Topics},
     settings::Mqtt,
 };
 use log::{info, warn};
@@ -90,7 +89,7 @@ fn retain(client: &Client, topic: &str, payload: &str) -> anyhow::Result<()> {
 }
 
 /// One connection, until it ends. Returns why.
-fn session(app: &App, m: &Mqtt, announced: &mut BTreeMap<String, SensorId>) -> anyhow::Result<&'static str> {
+fn session(app: &App, m: &Mqtt, announced: &mut BTreeMap<String, Kind>) -> anyhow::Result<&'static str> {
     let topics = Topics {
         root: &m.topic,
         device: &app.id,
@@ -144,7 +143,7 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeMap<String, SensorId>) -> a
         for sensor in app.with_registry(|r, s| r.published(s, uptime_s())) {
             let id = sensor.id.to_string();
             if id != sensor.key {
-                for message in topics.removal(&id, sensor.id, None) {
+                for message in topics.removal(&id, (&sensor).into(), None) {
                     retain(&client, &message.topic, "")?;
                 }
             }
@@ -173,8 +172,8 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeMap<String, SensorId>) -> a
         }
         if app.mqtt_changed.load(Relaxed) {
             // The new settings may use another broker or topic: leave nothing behind here.
-            for (key, id) in std::mem::take(announced) {
-                for message in topics.removal(&key, id, None) {
+            for (key, kind) in std::mem::take(announced) {
+                for message in topics.removal(&key, kind, None) {
                     retain(&client, &message.topic, "")?;
                 }
             }
@@ -191,10 +190,10 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeMap<String, SensorId>) -> a
             payload: format!("{{ \"uptime\": {} }}", uptime_s() / 60 * 60),
         })?;
         let sensors = app.with_registry(|r, s| r.published(s, uptime_s()));
-        let current: BTreeMap<String, SensorId> = sensors.iter().map(|p| (p.key.clone(), p.id)).collect();
-        for (key, id) in &*announced {
-            if current.get(key) != Some(id) {
-                for message in topics.removal(key, *id, current.get(key).copied()) {
+        let current: BTreeMap<String, Kind> = sensors.iter().map(|p| (p.key.clone(), p.into())).collect();
+        for (key, kind) in &*announced {
+            if current.get(key) != Some(kind) {
+                for message in topics.removal(key, *kind, current.get(key).copied()) {
                     send(message)?;
                 }
             }
