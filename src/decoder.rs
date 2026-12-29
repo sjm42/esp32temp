@@ -293,6 +293,11 @@ impl BurstDecoder {
         self.packets.iter().any(|p| p.bits.len >= 4)
     }
 
+    /// True while nothing received so far can become a burst. What was measured before then belongs to something else.
+    pub fn idle(&self) -> bool {
+        self.burst.packets.is_empty() && !self.receiving()
+    }
+
     /// Returns a burst once nothing has followed its last packet for a while.
     pub fn push(&mut self, span: Span) -> Option<Burst> {
         self.since_packet_us = self.since_packet_us.saturating_add(span.us);
@@ -1074,6 +1079,31 @@ mod tests {
             Reading::parse(long(PROLOGUE.value | 0xFF << 1)),
             Err(Reject::Humidity(255))
         );
+    }
+
+    /// The signal strength measured during a false start must not be taken for that of the next burst.
+    #[test]
+    fn a_false_start_leaves_the_decoder_idle() {
+        let mut decoder = BurstDecoder::gaps();
+        assert!(decoder.idle());
+        // Too few bits for a packet, then the silence after them.
+        for s in transmit(short(0b10110, 5), 1) {
+            assert!(decoder.push(s).is_none());
+        }
+        assert!(decoder.idle());
+
+        // A packet is not idle until its burst has been taken.
+        let sent = transmit(CAPTURED, 1);
+        for s in &sent[..20] {
+            assert!(decoder.push(*s).is_none());
+        }
+        assert!(!decoder.idle());
+        for s in &sent[20..] {
+            assert!(decoder.push(*s).is_none());
+        }
+        assert!(!decoder.idle());
+        assert!(decoder.flush().is_some());
+        assert!(decoder.idle());
     }
 
     /// Runs of equal bits are where one kind of gaps can be taken for the other.

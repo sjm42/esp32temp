@@ -192,6 +192,9 @@ impl<'a> Snooper<'a> {
         for chain in &mut self.chains {
             if chain.decoder.receiving() {
                 chain.peak_dbm = chain.peak_dbm.max(dbm);
+            } else if chain.decoder.idle() {
+                // A false start, such as from a sensor for the other chain, was not the start of the next burst.
+                chain.peak_dbm = i16::MIN;
             }
         }
         self.carrier = if self.high && dbm > CARRIER_DBM {
