@@ -18,6 +18,12 @@ others. It builds for the ESP32 too, but has not been tested on one yet.
   [another model in the same place](#replacing-a-sensor)
 - Your own sensors only, or every one that is heard
 
+**Transmitter**
+
+- Instead of receiving, a device can [act as wireless sensors](#transmitting), so that a cheap shop display shows any temperature
+  you like: from an MQTT topic, the web page or the REST API
+- The same seven protocols, each with the timing of the real sensors, up to four sensors at a time
+
 **Connections**
 
 - [MQTT](#mqtt), plain or over TLS 1.2 and 1.3, with public, private or self-signed certificates
