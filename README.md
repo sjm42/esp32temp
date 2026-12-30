@@ -5,6 +5,31 @@ others. It builds for the ESP32 too, but has not been tested on one yet.
 
 <a href="docs/overview.png"><img src="docs/overview.png" width="600" alt="The Overview page with a freezer and a fridge"></a>
 
+## Contents
+
+- [Features](#features)
+- [Supported sensors](#supported-sensors)
+- [Case](#case)
+- [Hardware](#hardware)
+- [First use](#first-use)
+- [Adding sensors](#adding-sensors)
+  - [Replacing a sensor](#replacing-a-sensor)
+  - [IDs](#ids)
+- [Transmitting](#transmitting)
+  - [Values from MQTT](#values-from-mqtt)
+  - [Displays](#displays)
+- [REST API](#rest-api)
+- [MQTT](#mqtt)
+- [ESPHome](#esphome)
+- [Build, flash, test](#build-flash-test)
+- [Log](#log)
+- [Radio modes](#radio-modes)
+- Protocols: [Auriol](#auriol-4-ld5210-protocol), [Bresser](#bresser-protocol), [Emax](#emax-protocol),
+  [GT-WT-03](#gt-wt-03-protocol), [Nexus](#nexus-protocol), [Prologue](#prologue-protocol), [Rubicson](#rubicson-protocol)
+- [Code](#code)
+
+Another document has the [supported hardware](docs/supported-hardware.md), with pictures and prices.
+
 ## Features
 
 **Sensors**
@@ -248,8 +273,8 @@ curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d '{"id": "rubicson-5A", "temperature": 21.5}' http://esp32temp-47b504.local/api/v1/transmit
 ```
 
-A new sensor is sent at once and then as often as the real one, with the latest value. `"humidity": 45` and `"battery_low": true` can
-be added. Up to 4 sensors can be sent, each with an ID that no real sensor nearby has.
+A new sensor is sent at once and then as often as the real one, with the latest value. `"humidity": 45` and `"battery_low": true`
+can be added. Up to 4 sensors can be sent, each with an ID that no real sensor nearby has.
 
 **A value older than 10 minutes is not sent any more,** so that a display cannot show it for good. For MQTT topics the time can be
 changed. One from the Transmit page, or with `"keep": true`, is sent until it is stopped.
@@ -266,10 +291,10 @@ Settings, or with the REST API:
 {"relays": [{"topic": "esp32temp/freezer", "id": "rubicson-5A", "max_age_min": 10}]}
 ```
 
-The broker is the one that the device publishes to, so MQTT has to be on. If both devices are an esp32temp, give each its own topic,
-such as `esp32temp` and `esp32temp-dev`. A message is a plain number, or JSON with `temperature` and maybe `humidity`,
-`battery_low` and `last_heard`, as in [MQTT](#mqtt). After `max_age_min` without a new value the sensor is not sent any more. Raise it
-for sources that publish only what has changed.
+The broker is the one that the device publishes to, so MQTT has to be on. If both devices are an esp32temp, give each its own
+topic, such as `esp32temp` and `esp32temp-dev`. A message is a plain number, or JSON with `temperature` and maybe `humidity`,
+`battery_low` and `last_heard`, as in [MQTT](#mqtt). After `max_age_min` without a new value the sensor is not sent any more.
+Raise it for sources that publish only what has changed.
 
 A message that the broker had stored is used only if its `last_heard` tells how old it is. Without that, the next one is waited for.
 
@@ -542,8 +567,8 @@ byte, from the highest: 0x00, 0x80, 0x40, 0x20, 0x10, 0x88, 0xC4, 0x62. The high
 of the ID, one of the humidity, the battery bit, and the bit worth 12.8 degrees of the temperature. That is why this protocol
 needs 3 identical copies too.
 
-Once in 256 times, the check byte of a [Bresser](#bresser-protocol) is this one as well by chance. If the temperature or humidity would
-then be impossible, or if only the Bresser has been heard with that ID in the last 10 minutes, it is a Bresser.
+Once in 256 times, the check byte of a [Bresser](#bresser-protocol) is this one as well by chance. If the temperature or humidity
+would then be impossible, or if only the Bresser has been heard with that ID in the last 10 minutes, it is a Bresser.
 
 What is "known" is from the description in [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/gt_wt_03.c),
 and so is the check byte.
@@ -565,9 +590,9 @@ A humidity of 0 is taken for a sensor that does not measure it. That, and the wh
 
 ## Prologue protocol
 
-Sent by the Biltema 84-0820 and 84-0871. The gaps are about twice as long as those of the Auriol: 1.9 ms is 0, 3.85 ms is 1, and 8.65 ms
-ends the packet. The receiver tries both kinds on everything it hears. Each transmission has 7 copies of a packet. There is no
-check byte, so a packet is accepted if at least 3 copies are identical, the type is right and the humidity is possible.
+Sent by the Biltema 84-0820 and 84-0871. The gaps are about twice as long as those of the Auriol: 1.9 ms is 0, 3.85 ms is 1, and
+8.65 ms ends the packet. The receiver tries both kinds on everything it hears. Each transmission has 7 copies of a packet. There
+is no check byte, so a packet is accepted if at least 3 copies are identical, the type is right and the humidity is possible.
 
 | Bits | Field             | Observed with a Biltema 84-0820                          |
 |------|-------------------|----------------------------------------------------------|

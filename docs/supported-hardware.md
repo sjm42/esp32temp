@@ -1,5 +1,26 @@
 # Supported hardware
 
+## Contents
+
+- [All of them in a table](#all-supported-sensors)
+- [Using several sensors](#using-several-sensors)
+- [Prices and shops](#prices-and-shops)
+- [In a freezer](#in-a-freezer)
+- Sensors with pictures and what their labels say:
+  - [Biltema 84-0807](#biltema-84-0807)
+  - [Biltema 84-0820](#biltema-84-0820)
+  - [Biltema 84-0871](#biltema-84-0871)
+  - [Bright 021295 (Jula)](#bright-021295-jula)
+  - [Clas Ohlson 36-6720](#clas-ohlson-36-6720)
+  - [Clas Ohlson 36-6726](#clas-ohlson-36-6726)
+  - [Clas Ohlson 36-9236](#clas-ohlson-36-9236)
+  - [Horisont 193002 (Rusta)](#horisont-193002-rusta)
+  - [Horisont 193006 (Rusta)](#horisont-193006-rusta)
+  - [MTX Basic 86-01355 (Motonet)](#mtx-basic-86-01355-motonet)
+  - [Suomen Lämpömittari 7350](#suomen-lämpömittari-7350)
+
+## All supported sensors
+
 | Device                                                      | Type                              | Protocol                                        | Channel switch | ID after a battery change |
 |-------------------------------------------------------------|-----------------------------------|-------------------------------------------------|----------------|---------------------------|
 | DS18B20                                                     | Wired, temperature                | 1-Wire                                          | N/A            | Stays the same            |
