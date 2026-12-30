@@ -156,6 +156,9 @@ impl<'a> Radio<'a> {
         let (e, m) = signal.rate();
         self.write(Config::MDMCFG4, 0x50 | e)?;
         self.write(Config::MDMCFG3, m)?;
+        // Also in FSK the second power setting is used.
+        self.write(Config::MDMCFG2, if signal.fsk { 0x00 } else { 0x30 })?;
+        self.write(Config::DEVIATN, 0x47)?; // 47.6 kHz, only of use for FSK
         // Silence at the end, as the last symbols may still be on their way when the buffer runs empty.
         let symbols = [signal.symbols.as_slice(), &[0; 2]].concat();
         let mut rest = symbols.as_slice();

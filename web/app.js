@@ -224,6 +224,8 @@ function sendingCard(item) {
     make("h2", { textContent: item.id }),
     make("p", {}, make("span", { className: "temperature" + (item.temperature < 0 ? " cold" : ""), textContent: degrees(item.temperature) })),
     make("dl", { className: "facts" }, ...facts([
+      ["Humidity", item.humidity == null ? null : `${item.humidity} %`],
+      ["Channel", item.channel],
       ["Source", item.topic],
       ["Value from", `${lasting(item.age_s)} ago`],
       ["Sent until", item.keep ? "stopped" : `${lasting(item.max_age_s)} old`],
@@ -261,12 +263,25 @@ async function showSending() {
     // A new value is most likely for a sensor that is sent already.
     el("sendId").value = sending.find((item) => !item.topic)?.id ?? "rubicson-" + Math.floor(Math.random() * 256).toString(16).toUpperCase().padStart(2, "0");
   }
+  showSendFields();
   el("sendingCards").replaceChildren(...sending.map(sendingCard), ...waiting.map(waitingCard));
+}
+
+/** The others have it in their ID, or none at all. */
+const needsChannel = (id) => /^\s*auriol/i.test(id);
+
+function showSendFields() {
+  const id = el("sendId").value;
+  el("sendHumidityBox").hidden = /^\s*rubicson/i.test(id);
+  el("sendChannelBox").hidden = !needsChannel(id);
 }
 
 async function sendValue() {
   const id = el("sendId").value.trim();
-  await api("transmit", "POST", { id, temperature: Number(el("sendTemperature").value), battery_low: el("sendBatteryLow").checked, keep: true });
+  const value = { id, temperature: Number(el("sendTemperature").value), battery_low: el("sendBatteryLow").checked, keep: true };
+  if (!/^rubicson/i.test(id) && el("sendHumidity").value) value.humidity = Number(el("sendHumidity").value);
+  if (needsChannel(id)) value.channel = Number(el("sendChannel").value);
+  await api("transmit", "POST", value);
   notify(`${id} has the new value.`);
   await showSending();
 }
@@ -406,13 +421,17 @@ function showTable() {
   el("sensorTable").hidden = !el("sensorRows").children.length;
 }
 
-function relayRow({ topic = "", id = "", max_age_min = 10 } = {}) {
+function relayRow({ topic = "", id = "", max_age_min = 10, channel = 1 } = {}) {
   const remove = make("button", { type: "button", textContent: "Remove" });
+  const select = make("select", {}, ...[1, 2, 3].map((n) => make("option", { textContent: n, selected: n === channel })));
+  const box = make("label", { hidden: !needsChannel(id) }, "Channel", select);
   const row = make("tr", {},
     make("td", {}, make("input", { value: topic, maxLength: 128, required: true, spellcheck: false, placeholder: "esp32temp/freezer", ariaLabel: "MQTT topic" })),
-    make("td", {}, make("input", { value: id, maxLength: 32, required: true, spellcheck: false, placeholder: "rubicson-5A", ariaLabel: "Sensor to act as" })),
+    make("td", {}, make("input", { value: id, maxLength: 32, required: true, spellcheck: false, placeholder: "rubicson-5A", ariaLabel: "Sensor to act as" }), box),
     make("td", {}, make("input", { type: "number", value: max_age_min, min: 1, max: 1440, required: true, ariaLabel: "Minutes" })),
     make("td", {}, remove));
+  const sensor = row.querySelectorAll("input")[1];
+  sensor.addEventListener("input", () => { box.hidden = !needsChannel(sensor.value); });
   remove.addEventListener("click", () => { row.remove(); showRelays(); });
   return row;
 }
@@ -532,7 +551,7 @@ async function saveSettings() {
     transmit: el("transmit").checked,
     relays: [...el("relayRows").children].map((row) => {
       const [topic, id, minutes] = row.querySelectorAll("input");
-      return { topic: topic.value.trim(), id: id.value.trim(), max_age_min: Number(minutes.value) };
+      return { topic: topic.value.trim(), id: id.value.trim(), max_age_min: Number(minutes.value), channel: Number(row.querySelector("select").value) };
     }),
     wired: { interval_s: Number(el("wired_interval_s").value), retries: Number(el("wired_retries").value) },
     accept_any: el("accept_any").checked,
@@ -648,6 +667,7 @@ function bind() {
   el("addSensor").addEventListener("click", () => { el("sensorRows").append(sensorRow()); showTable(); });
   el("mqtt_topic").addEventListener("input", showTopic);
   el("transmit").addEventListener("change", showRelays);
+  el("sendId").addEventListener("input", showSendFields);
   el("addRelay").addEventListener("click", () => { el("relayRows").append(relayRow()); showRelays(); });
   el("wifi_ssid").addEventListener("input", () => followPlace("wifi"));
   el("mqtt_uri").addEventListener("input", () => followPlace("mqtt"));

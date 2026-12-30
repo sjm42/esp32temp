@@ -524,6 +524,9 @@ async fn receiver(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -
 struct ToSend {
     id: SensorId,
     temperature: f64,
+    humidity: Option<u8>,
+    /// For an Auriol, whose ID does not have it.
+    channel: Option<u8>,
     #[serde(default)]
     battery_low: bool,
     /// Until it is stopped, instead of for 10 minutes.
@@ -542,8 +545,9 @@ async fn send(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Re
     let measured = Measurement {
         // Limited to what the type holds. The schedule refuses what no sensor sends.
         temp_x100: (wanted.temperature * 100.0).round() as i16,
+        humidity: wanted.humidity,
         battery_low: Some(wanted.battery_low),
-        ..Measurement::default()
+        channel: wanted.channel,
     };
     let now_ms = uptime_ms() as i64;
     let value = transmit::Value {
@@ -573,6 +577,8 @@ async fn sending(State(app): State<Arc<App>>) -> Reply {
                 "id": s.id,
                 "topic": relays.iter().find(|r| r.id == s.id).map(|r| &r.topic),
                 "temperature": s.value.measured.celsius(),
+                "humidity": s.value.measured.humidity.filter(|_| s.id.has_humidity()),
+                "channel": s.id.channel().or(s.value.measured.channel),
                 "battery_low": s.value.measured.battery_low,
                 "keep": s.value.max_age_ms.is_none(),
                 "max_age_s": s.value.max_age_ms.map(|ms| ms / 1000),

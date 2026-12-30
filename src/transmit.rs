@@ -3,11 +3,12 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    decoder::rubicson_crc,
+    decoder::{gtwt03_check, rubicson_crc},
+    fsk::emax_check,
     sensor::{Measurement, Model, SensorId},
 };
 
-/// Each sends for about half a second a minute. The band allows a tenth of the time.
+/// None sends for more than 2.1 % of the time. The band allows a tenth.
 pub const MAX_SENDING: usize = 4;
 /// By default, a value older than this is not sent any more, so that a display cannot show it for good. Receivers take a
 /// sensor for offline after the same time.
@@ -17,33 +18,43 @@ const MAX_RESTART_MS: i64 = 600_000;
 /// Room for a saved schedule. Four of the longest entries fit.
 pub const SAVED_LEN: usize = 640;
 
-/// A carrier switched on and off, in symbols of equal length.
+/// A carrier switched on and off, or between two frequencies, in symbols of equal length.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Signal {
     pub symbol_us: u32,
-    /// Eight symbols in each byte, the first one in the highest bit. 1 is carrier on.
+    /// Eight symbols in each byte, the first one in the highest bit. 1 is carrier on, or the higher frequency.
     pub symbols: Vec<u8>,
+    /// The carrier stays on and changes its frequency.
+    pub fsk: bool,
 }
 
 impl Signal {
     /// `spans` are numbers of symbols: carrier on, off, on and so on.
     fn new(symbol_us: u32, spans: &[usize]) -> Self {
-        let mut symbols = Vec::with_capacity(spans.iter().sum::<usize>().div_ceil(8));
-        let mut count = 0;
-        for (i, span) in spans.iter().enumerate() {
-            for _ in 0..*span {
-                if count % 8 == 0 {
-                    symbols.push(0);
-                }
-                if let Some(last) = symbols.last_mut()
-                    && i % 2 == 0
-                {
-                    *last |= 0x80 >> (count % 8);
-                }
-                count += 1;
+        let symbols = spans
+            .iter()
+            .enumerate()
+            .flat_map(|(i, span)| std::iter::repeat_n(i % 2 == 0, *span));
+        Self::from_symbols(symbol_us, symbols)
+    }
+
+    fn from_symbols(symbol_us: u32, all: impl Iterator<Item = bool>) -> Self {
+        let mut symbols = Vec::new();
+        for (count, on) in all.enumerate() {
+            if count % 8 == 0 {
+                symbols.push(0);
+            }
+            if let Some(last) = symbols.last_mut()
+                && on
+            {
+                *last |= 0x80 >> (count % 8);
             }
         }
-        Self { symbol_us, symbols }
+        Self {
+            symbol_us,
+            symbols,
+            fsk: false,
+        }
     }
 
     /// Exponent and mantissa of the symbol rate, as the CC1101 takes them: (256 + m) * 2^e * 26 MHz / 2^28.
@@ -59,13 +70,44 @@ impl Signal {
     }
 }
 
-/// The transmission of a sensor with this ID, or why there is none.
+/// The transmission of a sensor with this ID, or why there is none. Lengths and numbers of copies are those of recorded sensors.
 pub fn encode(id: SensorId, measured: &Measurement) -> Result<Signal, &'static str> {
+    let (model, number) = match id {
+        SensorId::Radio(model, number) => (model, number),
+        SensorId::Any(..) => return Err("A sensor to send needs an ID of its own, such as rubicson-5A"),
+        SensorId::Wired(_) => return Err("A wired sensor cannot be sent as itself. Use an ID such as rubicson-5A"),
+    };
+    let temp_x10 = tenths(measured.temp_x100);
+    if !(-500..=700).contains(&temp_x10) {
+        return Err("The temperature must be from -50 to 70 degrees");
+    }
+    let channel = channel(id, measured);
+    if !(1..=3).contains(&channel) {
+        return Err("The channel must be 1 to 3");
+    }
+    let packet = Packet {
+        id: u64::from(number & 0xFFF),
+        channel: u64::from(channel),
+        temp_x10,
+        humidity: measured.humidity.map(|h| h.min(100)),
+        low: measured.battery_low == Some(true),
+    };
+    Ok(match model {
+        Model::Rubicson => packet.rubicson(),
+        Model::Auriol => packet.auriol(),
+        Model::Nexus => packet.nexus(),
+        Model::Prologue => packet.prologue(),
+        Model::GtWt03 => packet.gtwt03(),
+        Model::Bresser => packet.bresser(),
+        Model::Emax => packet.emax(),
+    })
+}
+
+/// That of the ID, if it has one. A Rubicson is always on the first.
+fn channel(id: SensorId, measured: &Measurement) -> u8 {
     match id {
-        SensorId::Radio(Model::Rubicson, id) => rubicson(id as u8, measured),
-        SensorId::Radio(..) => Err("Only Rubicson sensors, such as rubicson-5A, can be sent so far"),
-        SensorId::Any(..) => Err("A sensor to send needs an ID of its own, such as rubicson-5A"),
-        SensorId::Wired(_) => Err("A wired sensor cannot be sent as itself. Use an ID such as rubicson-5A"),
+        SensorId::Radio(Model::Auriol, _) => measured.channel.unwrap_or(1),
+        _ => id.channel().unwrap_or(1),
     }
 }
 
@@ -74,28 +116,141 @@ pub fn check_id(id: SensorId) -> Result<(), &'static str> {
     encode(id, &Measurement::default()).map(drop)
 }
 
-/// As the sensors of the Bright 021295, the Horisont 193002 and the MTX 86-01355 send it. All recorded pulses and gaps are
-/// multiples of 500 us.
-fn rubicson(id: u8, measured: &Measurement) -> Result<Signal, &'static str> {
-    const COPIES: usize = 6;
-    /// The gap that these sensors have before the one that ends the packet, both after a pulse.
-    const END: [usize; 4] = [1, 3, 1, 8];
-    let temp_x10 = tenths(measured.temp_x100);
-    if !(-500..=700).contains(&temp_x10) {
-        return Err("The temperature must be from -50 to 70 degrees");
+/// What all of them send in some form. Without a humidity they send what the protocol has for that, or 0.
+struct Packet {
+    id: u64,
+    channel: u64,
+    temp_x10: i16,
+    humidity: Option<u8>,
+    low: bool,
+}
+
+/// `len` bits in the gaps after pulses of one symbol. `ends` are the spans after the last bit.
+fn gaps(bits: u64, len: u32, [zero, one]: [usize; 2], ends: &[usize]) -> Vec<usize> {
+    let mut spans = Vec::with_capacity(2 * len as usize + ends.len());
+    for i in (0..len).rev() {
+        spans.extend([1, if bits >> i & 1 == 1 { one } else { zero }]);
     }
-    // id:8 battery ok:1 button:1 channel:2 temp:12 const:4
-    let data = u32::from(id) << 20
-        | u32::from(measured.battery_low != Some(true)) << 19
-        | (temp_x10 as u32 & 0xFFF) << 4
-        | 0xF;
-    let packet = u64::from(data) << 8 | u64::from(rubicson_crc(data));
-    let mut spans = Vec::with_capacity(2 * 36 + END.len());
-    for i in (0..36).rev() {
-        spans.extend([1, if packet >> i & 1 == 1 { 4 } else { 2 }]);
+    spans.extend(ends);
+    spans
+}
+
+/// 41 bits in the length of the pulses, after four long ones.
+fn pulses(bits: u64) -> Vec<usize> {
+    let mut spans = [3, 3].repeat(4);
+    for i in (0..41).rev() {
+        spans.extend(if bits >> i & 1 == 1 { [2, 1] } else { [1, 2] });
     }
-    spans.extend(END);
-    Ok(Signal::new(500, &spans.repeat(COPIES)))
+    spans
+}
+
+impl Packet {
+    /// Two's complement in 12 bits.
+    fn temp(&self) -> u64 {
+        u64::from(self.temp_x10 as u16 & 0xFFF)
+    }
+
+    fn humidity_or(&self, none: u8) -> u64 {
+        self.humidity.unwrap_or(none).into()
+    }
+
+    /// id:8 battery ok:1 button:1 channel:2 temp:12 const:4, which four of them start with
+    fn start(&self) -> u64 {
+        self.id << 20 | u64::from(!self.low) << 19 | (self.channel - 1) << 16 | self.temp() << 4 | 0xF
+    }
+
+    /// As the sensors of the Bright 021295, the Horisont 193002 and the MTX 86-01355. They have a gap more before the one
+    /// that ends the packet, both after a pulse.
+    fn rubicson(&self) -> Signal {
+        let bits = self.start() << 8 | u64::from(rubicson_crc(self.start() as u32));
+        Signal::new(500, &gaps(bits, 36, [2, 4], &[1, 3, 1, 8]).repeat(6))
+    }
+
+    /// The Auriol 4-LD5210
+    fn auriol(&self) -> Signal {
+        let bits = (self.start() << 8 | self.humidity_or(0)) << 1;
+        Signal::new(500, &gaps(bits, 37, [2, 4], &[1, 8]).repeat(12))
+    }
+
+    fn nexus(&self) -> Signal {
+        let bits = self.start() << 8 | self.humidity_or(0);
+        Signal::new(500, &gaps(bits, 36, [2, 4], &[1, 8]).repeat(11))
+    }
+
+    /// type:4 id:8 low:1 button:1 channel:2 temp:12 humidity:8 and a 1, as the Biltema 84-0820
+    fn prologue(&self) -> Signal {
+        let bits = 9 << 33
+            | self.id << 25
+            | u64::from(self.low) << 24
+            | (self.channel - 1) << 21
+            | self.temp() << 9
+            | self.humidity_or(0xCC) << 1
+            | 1;
+        Signal::new(485, &gaps(bits, 37, [4, 8], &[1, 18]).repeat(7))
+    }
+
+    /// id:8 humidity:8 low:1 button:1 channel:2 temp:12 check:8 and a 0, as the Biltema 84-0807. A humidity of 10 is what it
+    /// sends when it is too low to measure.
+    fn gtwt03(&self) -> Signal {
+        let data = self.id << 24
+            | self.humidity_or(10) << 16
+            | u64::from(self.low) << 15
+            | (self.channel - 1) << 12
+            | self.temp();
+        let bits = (data << 8 | u64::from(gtwt03_check(data as u32))) << 1;
+        Signal::new(285, &pulses(bits).repeat(22))
+    }
+
+    /// id:8 low:1 button:1 channel:2 temp:12 humidity:8 check:8 and a 0, after the same as a Nexus with 16 more zeros. The
+    /// Clas Ohlson 36-6720 and 36-6726 send both without a pause. The symbols fit the pulses, and make the first part 2 %
+    /// faster than it should be.
+    fn bresser(&self) -> Signal {
+        // Tenths of a degree Fahrenheit, plus 900
+        let fahrenheit = (i32::from(self.temp_x10) * 9 + if self.temp_x10 < 0 { -2 } else { 2 }) / 5 + 320 + 900;
+        let data = self.id << 24
+            | u64::from(self.low) << 23
+            | self.channel << 20
+            | (fahrenheit as u64) << 8
+            | self.humidity_or(0);
+        let sum = (data as u32)
+            .to_be_bytes()
+            .iter()
+            .fold(0u8, |sum, b| sum.wrapping_add(*b));
+        let twin = (self.start() << 8 | self.humidity_or(0)) << 16;
+        let doubled = |spans: Vec<usize>| spans.into_iter().map(|s| 2 * s).collect::<Vec<_>>();
+        let mut spans = doubled(gaps(twin, 52, [2, 4], &[1, 8])).repeat(10);
+        spans.extend(pulses((data << 8 | u64::from(sum)) << 1).repeat(24));
+        Signal::new(245, &spans)
+    }
+
+    /// const:12 channel:4 id:12 low:1 button:1 type:2 const:4 temp:8 const:8 temp:4 humidity:8, 23 bytes of filler and a
+    /// check byte, as the Horisont 193006
+    fn emax(&self) -> Signal {
+        const FILLER: u8 = 0xAA;
+        let temp = (self.temp_x10 + 500) as u64;
+        let data = 0xAAA << 52
+            | self.channel << 48
+            | self.id << 36
+            | u64::from(self.low) << 35
+            | 0b01 << 32
+            | 0xA << 28
+            | temp >> 4 << 20
+            | u64::from(FILLER) << 12
+            | (temp & 0xF) << 8
+            | self.humidity_or(0);
+        let mut bytes = vec![0xCA, 0xCA, 0x54];
+        bytes.extend(data.to_be_bytes());
+        bytes.extend([FILLER; 23]);
+        bytes.extend([emax_check(data), FILLER]);
+        let mut bits = vec![true; 22];
+        bits.extend((0..39).map(|i| i % 2 == 1));
+        bits.extend(bytes.iter().flat_map(|b| (0..8).rev().map(move |i| b >> i & 1 == 1)));
+        bits.extend([false; 15]);
+        Signal {
+            fsk: true,
+            ..Signal::from_symbols(91, bits.repeat(3).into_iter())
+        }
+    }
 }
 
 /// Hundredths to tenths, rounded.
@@ -103,10 +258,18 @@ fn tenths(x100: i16) -> i16 {
     ((i32::from(x100) + 5 * i32::from(x100.signum())) / 10) as i16
 }
 
-/// Time between two transmissions. Displays may listen only when they expect one, so it is that of the real sensor: 57.00 s
-/// on average over 1064 of them from a Horisont 193002.
-fn period_ms(_: SensorId) -> i64 {
-    57_000
+/// Time between two transmissions. Displays listen only when they expect one, so it is that of the real sensors. Recorded ones
+/// kept to whole seconds within a few thousandths, such as 57.00 s on average over 1064 from a Horisont 193002.
+fn period_ms(id: SensorId, measured: &Measurement) -> i64 {
+    let seconds = match id {
+        SensorId::Radio(Model::Prologue, _) => [50, 53, 56],
+        SensorId::Radio(Model::Bresser, _) => [114, 134, 158],
+        // The second one was not measured.
+        SensorId::Radio(Model::Emax, _) => [69, 73, 77],
+        _ => [57, 67, 79],
+    };
+    let index = usize::from(channel(id, measured).saturating_sub(1));
+    1000 * seconds.get(index).copied().unwrap_or(57)
 }
 
 /// What to send, and for how long.
@@ -142,6 +305,7 @@ struct Saved {
     temp_x100: i16,
     low: Option<bool>,
     hum: Option<u8>,
+    ch: Option<u8>,
     max_ms: Option<i64>,
     sent: u32,
     age_ms: i64,
@@ -210,9 +374,10 @@ impl Schedule {
             return None;
         }
         // Counted from when it was due, so that delays do not add up.
-        next.due_ms += period_ms(next.id);
+        let period = period_ms(next.id, &next.value.measured);
+        next.due_ms += period;
         if next.due_ms <= now_ms {
-            next.due_ms = now_ms + period_ms(next.id);
+            next.due_ms = now_ms + period;
         }
         next.sent += 1;
         Some(next.clone())
@@ -229,6 +394,7 @@ impl Schedule {
                 temp_x100: s.value.measured.temp_x100,
                 low: s.value.measured.battery_low,
                 hum: s.value.measured.humidity,
+                ch: s.value.measured.channel,
                 max_ms: s.value.max_age_ms,
                 sent: s.sent,
                 age_ms: now_ms - s.value.updated_ms,
@@ -259,16 +425,17 @@ impl Schedule {
         }
         let sending = sensors.into_iter().map(|s| {
             let late = (passed - s.due_ms).max(0);
-            let period = period_ms(s.id);
+            let measured = Measurement {
+                temp_x100: s.temp_x100,
+                humidity: s.hum,
+                battery_low: s.low,
+                channel: s.ch,
+            };
+            let period = period_ms(s.id, &measured);
             Sending {
                 id: s.id,
                 value: Value {
-                    measured: Measurement {
-                        temp_x100: s.temp_x100,
-                        humidity: s.hum,
-                        battery_low: s.low,
-                        channel: None,
-                    },
+                    measured,
                     updated_ms: now_ms - passed - s.age_ms,
                     max_age_ms: s.max_ms,
                 },
@@ -290,7 +457,10 @@ impl Schedule {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use crate::decoder::{Burst, BurstDecoder, Deglitch, Reading, Span};
+    use crate::{
+        decoder::{Burst, BurstDecoder, Deglitch, Reading, Span},
+        fsk::FskDecoder,
+    };
 
     fn measured(temp_x100: i16) -> Measurement {
         Measurement {
@@ -331,49 +501,148 @@ mod tests {
             .collect()
     }
 
-    /// What this firmware receives of it.
-    fn receive(signal: &Signal) -> Burst {
-        let (mut filter, mut decoder) = (Deglitch::slow(), BurstDecoder::gaps());
-        for span in spans(signal) {
-            if let Some(clean) = filter.push(span) {
-                assert_eq!(decoder.push(clean), None);
+    /// What this firmware receives of it: with one decoder, then with the other. A Bresser sends something for both.
+    fn receive(signal: &Signal) -> Vec<Burst> {
+        let spans = spans(signal);
+        if signal.fsk {
+            let mut decoder = FskDecoder::default();
+            spans.iter().for_each(|s| decoder.push(*s));
+            return decoder.take().into_iter().collect();
+        }
+        let chains = [
+            (Deglitch::slow(), BurstDecoder::gaps()),
+            (Deglitch::fast(), BurstDecoder::pulses()),
+        ];
+        let mut bursts = Vec::new();
+        for (mut filter, mut decoder) in chains {
+            for span in &spans {
+                bursts.extend(filter.push(*span).and_then(|clean| decoder.push(clean)));
+            }
+            bursts.extend(filter.flush().and_then(|rest| decoder.push(rest)));
+            bursts.extend(decoder.flush());
+        }
+        bursts.retain(|b| b.best().is_some_and(|(_, copies)| copies >= 3));
+        bursts
+    }
+
+    /// Packets as received from real sensors, with what was in them.
+    const CAPTURED: [(&str, i16, Option<u8>, bool, u8, u128, u32, usize); 14] = [
+        // MTX 86-01355, the last one with weak batteries
+        ("rubicson-0A", 256, None, false, 1, 0x0A8100F88, 36, 6),
+        ("rubicson-0A", 259, None, false, 1, 0x0A8103FA5, 36, 6),
+        ("rubicson-E1", 323, None, true, 1, 0xE10143F18, 36, 6),
+        ("auriol-8B", 241, Some(33), false, 1, 0x11701E3E42, 37, 12),
+        ("auriol-8B", 241, Some(33), false, 2, 0x11721E3E42, 37, 12),
+        ("auriol-8B", 259, Some(35), false, 3, 0x1174207E46, 37, 12),
+        ("auriol-8B", -11, Some(35), false, 1, 0x1171FEBE46, 37, 12),
+        // Clas Ohlson 36-9236
+        ("nexus-1-2C", 244, Some(33), false, 1, 0x2C80F4F21, 36, 11),
+        // Biltema 84-0820 and 84-0807
+        ("prologue-1-96", 268, Some(34), false, 1, 0x132C021845, 37, 7),
+        ("gtwt03-3-59", 266, Some(40), false, 3, 0x59_2821_0A59 << 1, 41, 22),
+        // Clas Ohlson 36-6726
+        ("bresser-1-E0", 260, Some(31), false, 1, 0x1C02D303F5A, 41, 24),
+        ("bresser-1-57", 265, Some(92), false, 1, 0x0AE2D42B8D4, 41, 24),
+        ("bresser-3-57", 274, Some(91), false, 3, 0x0AE6D62B732, 41, 24),
+        // Horisont 193006
+        ("emax-1-47B", 258, Some(27), false, 1, 0xAA_A147_B1A2_FAA6_1B4C, 72, 3),
+    ];
+
+    #[test]
+    fn sends_what_real_sensors_sent() {
+        for (sensor, temp_x10, humidity, low, channel, value, len, copies) in CAPTURED {
+            let measured = Measurement {
+                temp_x100: temp_x10 * 10,
+                humidity,
+                battery_low: Some(low),
+                channel: Some(channel),
+            };
+            let bursts = receive(&encode(id(sensor), &measured).unwrap());
+            let (bits, repeats) = bursts.last().unwrap().best().unwrap();
+            assert_eq!((bits.value, bits.len, repeats), (value, len, copies), "{sensor}");
+        }
+    }
+
+    #[test]
+    fn a_bresser_sends_its_reading_as_a_nexus_first() {
+        let measured = Measurement {
+            humidity: Some(31),
+            ..measured(2600)
+        };
+        let bursts = receive(&encode(id("bresser-1-E0"), &measured).unwrap());
+        let (first, copies) = bursts[0].best().unwrap();
+        // As recorded from a Clas Ohlson 36-6726, with the zeros after it.
+        assert_eq!((first.value, first.len, copies), (0xE08104F1F << 16, 52, 10));
+        assert_eq!(bursts.len(), 2);
+    }
+
+    #[test]
+    fn every_temperature_and_channel_is_received() {
+        for model in [
+            "rubicson-5A",
+            "auriol-5A",
+            "nexus-C-5A",
+            "prologue-C-5A",
+            "gtwt03-C-5A",
+            "bresser-C-5A",
+            "emax-C-5AF",
+        ] {
+            for temp_x10 in -500..=700i16 {
+                let channel = (temp_x10.rem_euclid(3) + 1) as u8;
+                let sensor = id(&model.replace('C', &channel.to_string()));
+                let low = temp_x10 % 2 == 0;
+                let humidity = temp_x10.rem_euclid(100) as u8 + 1;
+                let measured = Measurement {
+                    temp_x100: temp_x10 * 10,
+                    humidity: Some(humidity),
+                    battery_low: Some(low),
+                    channel: Some(channel),
+                };
+                let bursts = receive(&encode(sensor, &measured).unwrap());
+                let (bits, copies) = bursts.last().unwrap().best().unwrap();
+                if model.starts_with("bresser")
+                    && bits.value >> 1 & 0xFF == gtwt03_check((bits.value >> 9) as u32).into()
+                {
+                    // Once in 256 times the check byte is by chance that of a GT-WT-03 too, which is what it is then taken for.
+                    continue;
+                }
+                let mut reading = Reading::accept(bits, copies).unwrap();
+                if model.starts_with("nexus") {
+                    // Once in 256 times it looks like a Rubicson. The registry knows better.
+                    reading = reading.as_nexus(bits).unwrap_or(reading);
+                }
+                assert_eq!(
+                    (reading.sensor(), reading.temp_x10, !reading.battery_ok, reading.button),
+                    (sensor, temp_x10, low, false)
+                );
+                if model != "rubicson-5A" {
+                    assert_eq!(
+                        (reading.humidity, reading.channel),
+                        (Some(humidity), channel),
+                        "{sensor}"
+                    );
+                }
             }
         }
-        if let Some(rest) = filter.flush() {
-            assert_eq!(decoder.push(rest), None);
-        }
-        decoder.flush().unwrap()
     }
 
     #[test]
-    fn sends_what_a_real_rubicson_sent() {
-        // Received from an MTX 86-01355, the last one with weak batteries.
-        for (sensor, temp_x100, battery_low, value) in [
-            ("rubicson-0A", 2560, false, 0x0A8100F88),
-            ("rubicson-0A", 2590, false, 0x0A8103FA5),
-            ("rubicson-E1", 3230, true, 0xE10143F18),
+    fn none_sends_for_too_long() {
+        for sensor in [
+            "rubicson-FF",
+            "auriol-FF",
+            "nexus-1-FF",
+            "prologue-1-FF",
+            "gtwt03-1-FF",
+            "bresser-1-FF",
+            "emax-1-FFF",
         ] {
-            let measured = Measurement {
-                battery_low: Some(battery_low),
-                ..measured(temp_x100)
+            let full = Measurement {
+                humidity: Some(100),
+                ..measured(-10)
             };
-            let burst = receive(&encode(id(sensor), &measured).unwrap());
-            assert_eq!(burst.packets.iter().map(|p| p.value).collect::<Vec<_>>(), [value; 6]);
-        }
-    }
-
-    #[test]
-    fn every_temperature_and_id_is_received() {
-        for temp_x10 in -500..=700i16 {
-            let sensor = SensorId::Radio(Model::Rubicson, temp_x10 as u32 & 0xFF);
-            let burst = receive(&encode(sensor, &measured(temp_x10 * 10)).unwrap());
-            let (bits, copies) = burst.best().unwrap();
-            let reading = Reading::accept(bits, copies).unwrap();
-            assert_eq!(
-                (reading.sensor(), reading.temp_x10, reading.channel, copies),
-                (sensor, temp_x10, 1, 6)
-            );
-            assert!(reading.battery_ok && !reading.button);
+            let sent = i64::from(encode(id(sensor), &full).unwrap().duration_ms());
+            assert!(sent * 1000 < 22 * period_ms(id(sensor), &full), "{sensor}: {sent} ms");
         }
     }
 
@@ -405,7 +674,7 @@ mod tests {
             ("rubicson-5A", 7010, "-50 to 70"),
             ("rubicson-5A", -5010, "-50 to 70"),
             ("rubicson-XX", 2000, "of its own"),
-            ("auriol-8B", 2000, "Only Rubicson"),
+            ("bresser-4-5A", 2000, "1 to 3"),
             ("28FF641E8216031C", 2000, "wired"),
         ] {
             let e = set(&mut Schedule::default(), id(sensor), measured(temp_x100), false, 0).unwrap_err();
@@ -528,11 +797,12 @@ mod tests {
     #[test]
     fn a_full_schedule_can_be_saved() {
         let longest = Sending {
-            id: id("rubicson-5A"),
+            id: id("prologue-3-5A"),
             value: Value {
                 measured: Measurement {
                     battery_low: Some(false),
                     humidity: Some(100),
+                    channel: Some(3),
                     ..measured(-5000)
                 },
                 updated_ms: -(1 << 42),

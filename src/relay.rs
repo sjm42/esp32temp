@@ -17,6 +17,13 @@ pub struct Relay {
     /// A value older than this is not sent any more.
     #[serde(default = "ten")]
     pub max_age_min: u16,
+    /// For an Auriol, whose ID does not have it.
+    #[serde(default = "one")]
+    pub channel: u8,
+}
+
+fn one() -> u8 {
+    1
 }
 
 fn ten() -> u16 {

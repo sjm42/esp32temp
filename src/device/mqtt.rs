@@ -12,6 +12,7 @@ use std::{
 use esp32temp::{
     publish::{Kind, Message, Topics},
     relay::{self, Relay},
+    sensor::Measurement,
     settings::Mqtt,
     transmit::Value,
 };
@@ -99,7 +100,10 @@ fn take(app: &App, relays: &[Relay], message: &Incoming) {
         let result = parsed.map_err(String::from).and_then(|(measured, age_s)| {
             let now_ms = uptime_ms() as i64;
             let value = Value {
-                measured,
+                measured: Measurement {
+                    channel: Some(relay.channel),
+                    ..measured
+                },
                 updated_ms: now_ms.saturating_sub_unsigned(age_s.saturating_mul(1000)),
                 max_age_ms: Some(relay.max_age_ms()),
             };

@@ -99,9 +99,13 @@
           <div class="grid">
             <label>Sensor to act as<input id="sendId" maxlength="32" required spellcheck="false" placeholder="rubicson-5A"></label>
             <label>Temperature, °C<input type="number" id="sendTemperature" min="-50" max="70" step="0.1" required></label>
+            <label id="sendHumidityBox">Humidity, % <span class="hint">(optional)</span><input type="number" id="sendHumidity" min="0" max="100"></label>
+            <label id="sendChannelBox">Channel<select id="sendChannel"><option>1</option><option>2</option><option>3</option></select></label>
           </div>
           <label class="choice"><input type="checkbox" id="sendBatteryLow"> Battery low</label>
           <div class="row"><button type="submit" class="primary">Send</button></div>
+          <p class="hint">An ID is like <code>rubicson-5A</code>, <code>auriol-5A</code>, or with a channel <code>nexus-1-5A</code>,
+            <code>prologue-1-5A</code>, <code>gtwt03-1-5A</code>, <code>bresser-1-5A</code> and <code>emax-1-5A3</code>.</p>
           <p class="hint">The ID must be one that no real sensor nearby has. A new value for the same ID goes out with the next
             transmission. It is sent until you stop it or the power is cut.</p>
         </form>

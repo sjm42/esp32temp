@@ -128,6 +128,15 @@ impl SensorId {
         }
     }
 
+    /// Of those that have it in the ID.
+    pub fn channel(self) -> Option<u8> {
+        match self {
+            Self::Radio(model, id) if model.by_channel() => Some((id >> CHANNEL_SHIFT) as u8),
+            Self::Any(_, channel) => channel,
+            _ => None,
+        }
+    }
+
     pub fn has_humidity(self) -> bool {
         match self {
             Self::Radio(model, _) | Self::Any(model, _) => model != Model::Rubicson,

@@ -220,16 +220,30 @@ either receives or transmits. Turn on "Transmit instead of receiving" in Setting
 
 *A Clas Ohlson 36-6720 and a Suomen Lämpömittari 7350, both with the outdoor temperature sent by an ESP32-C3.*
 
-So far it acts as Rubicson sensors only. Values come from [MQTT topics](#values-from-mqtt), from the Transmit page, which takes the
-place of Listen, or over the REST API:
+It can act as any wireless sensor that it can receive:
+
+| ID              | Interval on channels 1, 2 and 3 | Tried with a display                                                      |
+|-----------------|---------------------------------|---------------------------------------------------------------------------|
+| `auriol-5A`     | 57, 67, 79 s                    | Auriol 4-LD5210, with humidity                                            |
+| `bresser-1-5A`  | 114, 134, 158 s                 | No                                                                        |
+| `emax-1-5A3`    | 69, 73, 77 s                    | No. 73 s is a guess                                                       |
+| `gtwt03-1-5A`   | 57, 67, 79 s                    | No                                                                        |
+| `nexus-1-5A`    | 57, 67, 79 s                    | No, but the Auriol also accepts the Nexus part of real Bresser sensors    |
+| `prologue-1-5A` | 50, 53, 56 s                    | No                                                                        |
+| `rubicson-5A`   | 57 s, always on channel 1       | Clas Ohlson 36-6720, Suomen Lämpömittari 7350                             |
+
+All of them arrive at another esp32temp, and are bit for bit what the real sensors were recorded to send. The ID of an Auriol does
+not have its channel, so it is given as `"channel": 2`.
+
+Values come from [MQTT topics](#values-from-mqtt), from the Transmit page, which takes the place of Listen, or over the REST API:
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
     -d '{"id": "rubicson-5A", "temperature": 21.5}' http://esp32temp-47b504.local/api/v1/transmit
 ```
 
-A new sensor is sent at once and then every 57 s, like the real one, with the latest value. `"battery_low": true` sets its battery
-bit. Up to 4 sensors can be sent, each with an ID that no real sensor nearby has.
+A new sensor is sent at once and then as often as the real one, with the latest value. `"humidity": 45` and `"battery_low": true` can
+be added. Up to 4 sensors can be sent, each with an ID that no real sensor nearby has.
 
 **A value older than 10 minutes is not sent any more,** so that a display cannot show it for good. For MQTT topics the time can be
 changed. One from the Transmit page, or with `"keep": true`, is sent until it is stopped.

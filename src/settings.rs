@@ -346,6 +346,7 @@ impl Settings {
         for (i, r) in self.relays.iter().enumerate() {
             check(topic(&r.topic, 128), "Invalid MQTT topic of a value to send")?;
             check_id(r.id)?;
+            check((1..=3).contains(&r.channel), "The channel must be 1 to 3")?;
             check(
                 self.relays[..i].iter().all(|other| other.id != r.id),
                 &format!("Sensor {} is to be sent twice", r.id),
@@ -648,6 +649,10 @@ mod tests {
                 "ID of its own",
             ),
             (
+                json!({"relays": [{"topic": "a", "id": "auriol-5A", "channel": 4}]}),
+                "1 to 3",
+            ),
+            (
                 json!({"relays": [{"topic": "a", "id": "rubicson-5A", "max_age_min": 0}]}),
                 "1440",
             ),
@@ -747,6 +752,7 @@ mod tests {
                 topic: "x".repeat(128),
                 id: SensorId::Radio(crate::sensor::Model::Rubicson, id),
                 max_age_min: 1440,
+                channel: 3,
             })
             .collect();
         assert!(serde_json::to_vec(&s).unwrap().len() < MAX_JSON - 1000);

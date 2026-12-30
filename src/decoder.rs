@@ -663,7 +663,7 @@ pub(crate) fn rubicson_crc(data: u32) -> u8 {
 }
 
 /// Each bit that is 1 adds (XOR) the value for its place in the byte, whichever byte it is in.
-fn gtwt03_check(data: u32) -> u8 {
+pub(crate) fn gtwt03_check(data: u32) -> u8 {
     const PLACES: [u8; 8] = [0x62, 0xC4, 0x88, 0x10, 0x20, 0x40, 0x80, 0x00];
     (0..32)
         .filter(|bit| data >> bit & 1 == 1)
