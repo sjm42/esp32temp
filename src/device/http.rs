@@ -281,7 +281,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/logo.svg", asset!("logo.svg", "image/svg+xml"))
         .route("/api/v1/status", get(status))
         .route("/api/v1/sensors", get(sensors))
-        .route("/api/v1/sensors/{id}", get(sensor))
+        .route("/api/v1/sensors/{id}", get(sensor).delete(forget))
         .route("/api/v1/heard", get(heard))
         .route("/api/v1/log", get(log))
         .route("/api/v1/receiver", post(receiver))
@@ -461,6 +461,20 @@ async fn sensor(State(app): State<Arc<App>>, Path(id): Path<String>) -> Reply {
         Some(sensor) => ok(sensor.json()),
         None => Err(Error(StatusCode::NOT_FOUND, "No such sensor".into())),
     }
+}
+
+/// A named one would only be offline then. It is removed from the settings instead.
+async fn forget(State(app): State<Arc<App>>, headers: HeaderMap, Path(id): Path<String>) -> Reply {
+    admin(&app, &headers)?;
+    let missing = || Error(StatusCode::NOT_FOUND, "No such sensor".into());
+    let id: SensorId = id.parse().map_err(|_| missing())?;
+    app.with_registry(|r, s| {
+        if s.sensors.iter().any(|named| named.id.covers(id)) {
+            let message = "This sensor has a name. Remove it from the names in the settings";
+            return Err(Error(StatusCode::CONFLICT, message.into()));
+        }
+        if r.forget(id) { ok(json!({})) } else { Err(missing()) }
+    })
 }
 
 #[derive(Deserialize)]

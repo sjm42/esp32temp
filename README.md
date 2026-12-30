@@ -296,6 +296,7 @@ the old value without a warning. Pair them again then.
 | `GET /api/v1/status`            |       | Firmware, radio, Wi-Fi, MQTT, ESPHome and memory                     |
 | `GET /api/v1/sensors`           |       | The latest reading of each accepted sensor                           |
 | `GET /api/v1/sensors/auriol-8B` |       | One of them                                                          |
+| `DELETE /api/v1/sensors/auriol-8B` | yes | Forgets one without a name until it is heard again                 |
 | `GET /api/v1/heard?since=<n>`   |       | The latest packets heard, accepted or not                            |
 | `GET /api/v1/log`               | yes   | The log as it is written, after the last 6 KB of it. For three readers |
 | `POST /api/v1/receiver`         | yes   | `{"mode": "raw"}`: switches the [mode](#radio-modes) of the receiver |
@@ -323,6 +324,10 @@ has a new one.
 
 A wireless sensor not heard for 10 minutes is offline, and a wired one after two missed readings.
 
+**To clean up sensors without a name,** press **Forget** under those that are offline on the Overview. The button is there once the
+admin token is given. The sensor's MQTT topics and entities in Home Assistant are removed too. It comes back if it is heard again.
+Named ones are removed under Names in Settings.
+
 ## MQTT
 
 All messages are retained. With the topic `esp32temp`:
@@ -339,6 +344,9 @@ All messages are retained. With the topic `esp32temp`:
 Kids' room is `kids_room`. A renamed sensor therefore gets a new topic and new entities in Home Assistant, and the old ones are
 removed. A sensor without a name has its ID as the topic, such as `esp32temp/auriol-8B`. For wired ones these are the topics
 of version 2.
+
+After a restart, the device asks the broker which sensors without a name it had there. They are offline until they are heard, or
+forgotten, instead of staying online with an old value.
 
 Two boards that use the same broker need different topics, such as `esp32temp` and `esp32temp-dev`.
 

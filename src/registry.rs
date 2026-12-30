@@ -60,6 +60,8 @@ pub struct Published {
     /// What it is called in MQTT and ESPHome: by its name in the settings, otherwise by its ID.
     pub key: String,
     pub name: String,
+    /// Whether it is in the settings.
+    pub named: bool,
     /// Whether it has a humidity that is passed on.
     pub humidity: bool,
     pub online: bool,
@@ -87,6 +89,8 @@ pub struct Registry {
     /// Most recent first.
     radio: Vec<Sensor>,
     wired: Vec<Sensor>,
+    /// Announced to the broker before the last restart, and not heard since.
+    remembered: Vec<SensorId>,
 }
 
 impl Registry {
@@ -183,6 +187,7 @@ impl Registry {
 
     fn store(&mut self, id: SensorId, measured: Measurement, link: Link, at_s: u64, utc: Option<u64>) {
         self.accepted += 1;
+        self.remembered.retain(|known| *known != id);
         let sensors = if id.wired() { &mut self.wired } else { &mut self.radio };
         let previous = sensors.iter().position(|s| s.id == id).map(|i| sensors.remove(i));
         // The longest silent one is dropped when full.
@@ -199,6 +204,24 @@ impl Registry {
                 interval_s: previous.map(|p| at_s.saturating_sub(p.at_s)),
             },
         );
+    }
+
+    /// A sensor without a name that was passed on before the last restart. It is offline until it is heard.
+    pub fn remember(&mut self, id: SensorId) {
+        let mut heard = self.wired.iter().chain(&self.radio).map(|s| s.id);
+        if self.remembered.len() < MAX_SENSORS && !self.remembered.contains(&id) && !heard.any(|known| known == id) {
+            self.remembered.push(id);
+        }
+    }
+
+    /// Drops a sensor until it is heard again. Returns whether there was one.
+    pub fn forget(&mut self, id: SensorId) -> bool {
+        let count = |r: &Self| r.wired.len() + r.radio.len() + r.remembered.len();
+        let before = count(self);
+        self.wired.retain(|s| s.id != id);
+        self.radio.retain(|s| s.id != id);
+        self.remembered.retain(|known| *known != id);
+        count(self) < before
     }
 
     /// Readings accepted since the start.
@@ -226,12 +249,14 @@ impl Registry {
             } else {
                 OFFLINE_AFTER_S
             };
+            let is_named = named.is_some();
             let (name, key) =
                 named.map_or_else(|| (default_name(id), id.to_string()), |(s, key)| (s.name.clone(), key));
             Published {
                 id,
                 key,
                 name,
+                named: is_named,
                 humidity,
                 online: age_s.is_some_and(|age| age <= limit),
                 age_s,
@@ -241,7 +266,7 @@ impl Registry {
         let named = settings.sensors.iter().zip(settings.keys());
         let mut out: Vec<_> = named.map(|(s, key)| entry(s.id, Some((s, key)))).collect();
         let listed = |id| settings.sensors.iter().any(|s| s.id.covers(id));
-        let mut others: Vec<_> = all().map(|s| s.id).collect();
+        let mut others: Vec<_> = all().map(|s| s.id).chain(self.remembered.iter().copied()).collect();
         others.retain(|id| (id.wired() || settings.accept_any) && !listed(*id));
         others.sort_unstable();
         out.extend(others.into_iter().map(|id| entry(id, None)));
@@ -347,6 +372,7 @@ impl Published {
         let mut value = self.sensor.map_or_else(|| json!({}), |s| measurement_json(&s.measured));
         value["id"] = self.id.to_string().into();
         value["name"] = self.name.as_str().into();
+        value["named"] = self.named.into();
         value["source"] = if self.id.wired() { "wired" } else { "radio" }.into();
         value["online"] = self.online.into();
         value["age_s"] = self.age_s.into();
@@ -479,7 +505,7 @@ pub(crate) mod tests {
         assert_eq!(all.len(), 1);
         assert_eq!(
             all[0].json(),
-            json!({"id": "281CB801000000A2", "name": "DS18B20 281CB801000000A2", "source": "wired", "gpio": 4,
+            json!({"id": "281CB801000000A2", "name": "DS18B20 281CB801000000A2", "named": false, "source": "wired", "gpio": 4,
                    "temperature": -12.31, "online": true, "age_s": 10, "received": 1, "interval_s": null,
                    "last_heard": null})
         );
@@ -492,6 +518,51 @@ pub(crate) mod tests {
         assert_eq!(r.published(&s, 60)[0].name, "Boiler");
         assert!(r.published(&s, 60)[0].online);
         assert!(!r.published(&s, 61)[0].online, "after two missed readings");
+    }
+
+    #[test]
+    fn a_sensor_can_be_forgotten() {
+        let any = listed(&[], true);
+        let ids =
+            |r: &Registry, s: &Settings| -> Vec<_> { r.published(s, 700).iter().map(|p| (p.id, p.online)).collect() };
+        let mut r = Registry::default();
+        r.record(reception(0x12, 10)).unwrap();
+        r.record_wired(WIRED, 4, 2100, 10, None);
+        assert_eq!(ids(&r, &any), [(radio(0x12), false), (WIRED, false)]);
+        assert!(r.forget(radio(0x12)) && r.forget(WIRED));
+        assert!(!r.forget(WIRED), "not twice");
+        assert_eq!(ids(&r, &any), []);
+        r.record(reception(0x12, 690)).unwrap();
+        assert_eq!(ids(&r, &any), [(radio(0x12), true)], "until it is heard again");
+    }
+
+    #[test]
+    fn sensors_from_before_the_restart_are_offline() {
+        let any = listed(&[], true);
+        let mut r = Registry::default();
+        r.record(reception(0x12, 10)).unwrap();
+        for id in [0x12, 0x8B, 0x8B] {
+            r.remember(radio(id));
+        }
+        let all = r.published(&any, 20);
+        let shown: Vec<_> = all.iter().map(|p| (p.id, p.online, p.age_s)).collect();
+        assert_eq!(shown, [(radio(0x12), true, Some(10)), (radio(0x8B), false, None)]);
+        assert_eq!(
+            r.published(&listed(&[], false), 20).len(),
+            0,
+            "only named ones are accepted"
+        );
+        let named = r.published(&listed(&[0x8B], true), 20);
+        assert_eq!((named.len(), named[0].named, named[1].named), (2, true, false));
+        // Heard, it is an ordinary one.
+        r.record(reception(0x8B, 30)).unwrap();
+        assert_eq!(r.published(&any, 40).len(), 2);
+        assert!(r.forget(radio(0x8B)));
+        assert_eq!(r.published(&any, 40).len(), 1);
+        for id in 0..=255 {
+            r.remember(radio(id));
+        }
+        assert!(r.published(&any, 40).len() <= 2 * MAX_SENSORS);
     }
 
     #[test]

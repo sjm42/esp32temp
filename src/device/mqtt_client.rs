@@ -21,8 +21,8 @@ const AT_LEAST_ONCE: i32 = 1;
 const QUEUE_FULL: i32 = -2;
 /// Of the client. Longer messages come in pieces.
 const BUFFER: i32 = 1024;
-/// Messages that may wait to be taken.
-const INBOX: usize = 8;
+/// Messages that may wait to be taken. After a restart, the broker sends one for each sensor at once.
+const INBOX: usize = 32;
 
 /// How to tell that the broker is who it should be.
 pub enum Trust {
@@ -133,6 +133,13 @@ impl Client {
         let name = CString::new(topic)?;
         let id = unsafe { sys::esp_mqtt_client_subscribe_single(self.handle, name.as_ptr(), AT_LEAST_ONCE) };
         anyhow::ensure!(id >= 0, "cannot subscribe to {topic} ({id})");
+        Ok(())
+    }
+
+    pub fn unsubscribe(&self, topic: &str) -> anyhow::Result<()> {
+        let name = CString::new(topic)?;
+        let id = unsafe { sys::esp_mqtt_client_unsubscribe(self.handle, name.as_ptr()) };
+        anyhow::ensure!(id >= 0, "cannot unsubscribe from {topic} ({id})");
         Ok(())
     }
 

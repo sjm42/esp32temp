@@ -168,6 +168,15 @@ function sensorCard(sensor) {
     ["Battery", sensor.battery_low == null ? null : sensor.battery_low ? "Low" : "OK"],
     ["Signal", sensor.rssi_dbm == null ? null : `${sensor.rssi_dbm} dBm, ${sensor.repeats} of ${sensor.copies} copies good`],
   ])));
+  // One that is online would only come back.
+  if (status?.admin && !sensor.named && !sensor.online) {
+    const forget = make("button", { type: "button", textContent: "Forget", title: "It comes back if it is heard again" });
+    forget.addEventListener("click", handle(async () => {
+      await api(`sensors/${sensor.id}`, "DELETE");
+      await showSensors();
+    }));
+    card.append(forget);
+  }
   return card;
 }
 

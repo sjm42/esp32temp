@@ -32,6 +32,9 @@ const HANDSHAKE: Duration = Duration::from_secs(3);
 /// For the clock to be set. Without it nobody knows how old a stored message is, and the broker sends those only once.
 const CLOCK_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// For the broker to tell which sensors it has.
+const RECALL_TIME: Duration = Duration::from_secs(2);
+
 pub fn run(app: &App) -> anyhow::Result<()> {
     let mut backoff = 1;
     // Sensors with retained messages on the broker by their keys, kept across connections to remove those no longer passed on.
@@ -115,6 +118,25 @@ fn take(app: &App, relays: &[Relay], message: &Incoming) {
     }
 }
 
+/// Finds the sensors without a name that were announced before a restart. Otherwise they would stay on the broker for good, and
+/// online if they were then.
+fn recall(app: &App, client: &Client, topics: &Topics, announced: &mut BTreeMap<String, Kind>) -> anyhow::Result<()> {
+    let filter = topics.all_availability();
+    client.subscribe(&filter)?;
+    let started = Instant::now();
+    while started.elapsed() < RECALL_TIME && !client.ended() {
+        while let Some(message) = client.receive() {
+            if let Some(id) = topics.unnamed(&message.topic).filter(|_| message.retained) {
+                app.with_registry(|r, _| r.remember(id));
+                let humidity = id.has_humidity();
+                announced.insert(id.to_string(), Kind { id, humidity });
+            }
+        }
+        sleep(Duration::from_millis(50));
+    }
+    client.unsubscribe(&filter)
+}
+
 /// One connection, until it ends. Returns why.
 fn session(app: &App, m: &Mqtt, announced: &mut BTreeMap<String, Kind>) -> anyhow::Result<&'static str> {
     let topics = Topics {
@@ -167,6 +189,7 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeMap<String, Kind>) -> anyho
     // An earlier version, or this one before the sensor got its name, used the ID. What was sent since the start is in
     // `announced`.
     if announced.is_empty() {
+        recall(app, &client, &topics, announced)?;
         for sensor in app.with_registry(|r, s| r.published(s, uptime_s())) {
             let id = sensor.id.to_string();
             if id != sensor.key {

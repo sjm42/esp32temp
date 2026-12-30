@@ -101,6 +101,20 @@ impl Topics<'_> {
         format!("{}/{key}/availability", self.root)
     }
 
+    /// All of the topics `availability` returns.
+    pub fn all_availability(&self) -> String {
+        self.availability("+")
+    }
+
+    /// The sensor without a name that a topic of `availability` is for.
+    pub fn unnamed(&self, topic: &str) -> Option<SensorId> {
+        let key = topic
+            .strip_prefix(self.root)?
+            .strip_prefix('/')?
+            .strip_suffix("/availability")?;
+        key.parse().ok().filter(|id: &SensorId| id.to_string() == key)
+    }
+
     fn unique(&self, key: &str) -> String {
         format!("esp32temp_{}_{key}", self.device)
     }
@@ -223,6 +237,23 @@ mod tests {
         let mut r = Registry::default();
         r.record(reception(0x8B, 10)).unwrap();
         r.published(&Settings::default(), 20).remove(0)
+    }
+
+    #[test]
+    fn tells_unnamed_sensors_by_their_topics() {
+        assert_eq!(TOPICS.all_availability(), "esp32temp/+/availability");
+        for id in [radio(0x8B), WIRED] {
+            assert_eq!(TOPICS.unnamed(&TOPICS.availability(&id.to_string())), Some(id));
+        }
+        for other in [
+            "esp32temp/freezer/availability",
+            "esp32temp/auriol-8b/availability",
+            "esp32temp/auriol-8B",
+            "esp32temp-dev/auriol-8B/availability",
+            "esp32temp/status",
+        ] {
+            assert_eq!(TOPICS.unnamed(other), None, "{other}");
+        }
     }
 
     #[test]
