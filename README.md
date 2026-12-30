@@ -222,15 +222,15 @@ either receives or transmits. Turn on "Transmit instead of receiving" in Setting
 
 It can act as any wireless sensor that it can receive:
 
-| ID              | Interval on channels 1, 2 and 3 | Tried with a display                                                      |
-|-----------------|---------------------------------|---------------------------------------------------------------------------|
-| `auriol-5A`     | 57, 67, 79 s                    | Auriol 4-LD5210, with humidity                                            |
-| `bresser-1-5A`  | 114, 134, 158 s                 | No                                                                        |
-| `emax-1-5A3`    | 69, 73, 77 s                    | No. 73 s is a guess                                                       |
-| `gtwt03-1-5A`   | 57, 67, 79 s                    | No                                                                        |
-| `nexus-1-5A`    | 57, 67, 79 s                    | No, but the Auriol also accepts the Nexus part of real Bresser sensors    |
-| `prologue-1-5A` | 50, 53, 56 s                    | No                                                                        |
-| `rubicson-5A`   | 57 s, always on channel 1       | Clas Ohlson 36-6720, Suomen Lämpömittari 7350                             |
+| ID              | Interval on channels 1, 2 and 3 | Displays that show it                                 |
+|-----------------|---------------------------------|-------------------------------------------------------|
+| `auriol-5A`     | 57, 67, 79 s                    | Auriol 4-LD5210, with humidity                        |
+| `bresser-1-5A`  | 114, 134, 158 s                 | Clas Ohlson 36-6720, but not Suomen Lämpömittari 7350 |
+| `emax-1-5A3`    | 69, 73, 77 s                    | Not tried. 73 s is a guess                            |
+| `gtwt03-1-5A`   | 57, 67, 79 s                    | Not tried                                             |
+| `nexus-1-5A`    | 57, 67, 79 s                    | Auriol 4-LD5210, Clas Ohlson 36-6720                  |
+| `prologue-1-5A` | 50, 53, 56 s                    | Not tried                                             |
+| `rubicson-5A`   | 57 s, always on channel 1       | Clas Ohlson 36-6720, Suomen Lämpömittari 7350         |
 
 All of them arrive at another esp32temp, and are bit for bit what the real sensors were recorded to send. The ID of an Auriol does
 not have its channel, so it is given as `"channel": 2`.
@@ -248,8 +248,8 @@ be added. Up to 4 sensors can be sent, each with an ID that no real sensor nearb
 **A value older than 10 minutes is not sent any more,** so that a display cannot show it for good. For MQTT topics the time can be
 changed. One from the Transmit page, or with `"keep": true`, is sent until it is stopped.
 
-**Values survive a restart and an update, but not a power cut.** They go on in the same rhythm, from memory that a restart does not
-clear. Nothing is written to flash for it.
+**Values survive a restart and an update, but not a power cut or the reset button.** They go on in the same rhythm, from memory that
+a restart does not clear. Nothing is written to flash for it.
 
 ### Values from MQTT
 
@@ -272,13 +272,16 @@ A message that the broker had stored is used only if its `last_heard` tells how 
 **To pair a display,** take the batteries out of its own sensor, so that it cannot choose that one. Then take those of the display
 out for a moment, and put them back while a value is sent. The two displays in the picture followed each new value and the battery
 state. The Clas Ohlson shows -50.0 to 70.0 °C, which is all that can be sent, and the Suomen Lämpömittari -40.0 to 70.0 °C. Below
-that they show LL.L, above it HH.H. The Clas Ohlson works although its own sensor uses the [Bresser protocol](#bresser-protocol),
-probably as that sends every reading as a Nexus too.
+that they show LL.L, above it HH.H.
+
+**A display may accept other protocols than that of its own sensor.** The sensor of the Clas Ohlson uses the
+[Bresser protocol](#bresser-protocol), which sends every reading as a Nexus too, and that part is enough for the display. The Auriol
+went on with a Nexus of the same ID and channel in the place of an Auriol.
 
 **Displays listen only when the next transmission is due,** counted from the last one they received. The Clas Ohlson followed one
 that came up to 1.3 s early or 0.7 s late, but not 1.6 s early or 1.0 s late. For the Suomen Lämpömittari it was 0.8 s early or
-0.4 s late, but not 1.0 s early or 0.7 s late. After a power cut, or after Stop and a new Send, they can stay at the old value
-without a warning. Pair them again then.
+0.4 s late, but not 1.0 s early or 0.7 s late. After a power cut, the reset button, or Stop and a new Send, they can stay at
+the old value without a warning. Pair them again then.
 
 ## REST API
 
