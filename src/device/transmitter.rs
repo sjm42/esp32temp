@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, thread::sleep, time::Duration};
 
-use esp32temp::transmit::{Schedule, encode};
+use esp32temp::transmit::{PAUSE_MS, Schedule, encode};
 use log::{info, warn};
 
 use super::{
@@ -51,6 +51,7 @@ pub fn run(app: &Arc<App>, mut radio: Radio) -> anyhow::Result<()> {
                 Ok(signal) => {
                     radio.send(&signal)?;
                     info!("SENT {} temp {:.1} C", next.id, next.value.measured.celsius());
+                    sleep(Duration::from_millis(PAUSE_MS.into()));
                 }
                 Err(e) => warn!("{}: {e}", next.id),
             }

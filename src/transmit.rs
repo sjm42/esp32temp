@@ -13,6 +13,9 @@ pub const MAX_SENDING: usize = 4;
 /// By default, a value older than this is not sent any more, so that a display cannot show it for good. Receivers take a
 /// sensor for offline after the same time.
 pub const MAX_AGE_MS: i64 = 600_000;
+/// Silence after each transmission. Without it receivers take two in a row for one, and lose one of them. This firmware needs
+/// more than 300 ms.
+pub const PAUSE_MS: u32 = 400;
 /// The clock for the time without power is not accurate enough to keep the rhythm any longer.
 const MAX_RESTART_MS: i64 = 600_000;
 /// Room for a saved schedule. Four of the longest entries fit.
@@ -517,6 +520,11 @@ mod tests {
         for (mut filter, mut decoder) in chains {
             for span in &spans {
                 bursts.extend(filter.push(*span).and_then(|clean| decoder.push(clean)));
+                // As the receiver does when there are no edges for so long.
+                if span.us > 300_000 {
+                    bursts.extend(filter.flush().and_then(|rest| decoder.push(rest)));
+                    bursts.extend(decoder.flush());
+                }
             }
             bursts.extend(filter.flush().and_then(|rest| decoder.push(rest)));
             bursts.extend(decoder.flush());
@@ -639,6 +647,28 @@ mod tests {
             };
             let sent = i64::from(encode(id(sensor), &full).unwrap().duration_ms());
             assert!(sent * 1000 < 22 * period_ms(id(sensor), &full), "{sensor}: {sent} ms");
+        }
+    }
+
+    #[test]
+    fn two_in_a_row_are_both_received() {
+        let sensors = ["rubicson-5A", "auriol-5A", "nexus-1-5B"];
+        for (first, second) in sensors.iter().flat_map(|a| sensors.map(|b| (*a, b))) {
+            if first == second {
+                continue;
+            }
+            let mut both = encode(id(first), &measured(2000)).unwrap();
+            let pause = PAUSE_MS * 1000 / both.symbol_us / 8;
+            both.symbols.extend(vec![0; pause as usize]);
+            both.symbols
+                .extend(encode(id(second), &measured(2000)).unwrap().symbols);
+            let received: Vec<_> = receive(&both)
+                .iter()
+                .filter_map(|burst| burst.best())
+                .filter_map(|(bits, copies)| Reading::accept(bits, copies).ok())
+                .map(|reading| reading.sensor())
+                .collect();
+            assert_eq!(received.len(), 2, "{first}, {second}: {received:?}");
         }
     }
 
