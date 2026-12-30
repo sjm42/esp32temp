@@ -524,15 +524,17 @@ impl Reading {
         if field(1, 8) as u8 != gtwt03_check((bits.value >> 9) as u32) {
             return Self::parse_bresser(bits);
         }
+        // The check byte of a Bresser fits by chance once in 256 times.
+        let or_bresser = |reject| Self::parse_bresser(bits).map_err(|_| reject);
         let humidity = match field(25, 8) as u8 {
             HUMIDITY_HIGH => 100,
-            h if h > 100 => return Err(Reject::Humidity(h)),
+            h if h > 100 => return or_bresser(Reject::Humidity(h)),
             h => h,
         };
         // It sends -50.1 and 70.1 for what it cannot measure.
         let temp_x10 = (field(9, 12) << 4) as i16 >> 4;
         if !(-500..=700).contains(&temp_x10) {
-            return Err(Reject::Temperature(temp_x10));
+            return or_bresser(Reject::Temperature(temp_x10));
         }
         Ok(Self {
             model: Model::GtWt03,
@@ -619,6 +621,13 @@ impl Reading {
             humidity: (last > 0).then_some(last),
             ..self
         })
+    }
+
+    /// The same packet read as one of a Bresser, whose check byte is by chance that of a GT-WT-03 too.
+    pub fn as_bresser(self, bits: Bits) -> Option<Self> {
+        (self.model == Model::GtWt03)
+            .then(|| Self::parse_bresser(bits).ok())
+            .flatten()
     }
 
     /// What a Bresser sends a second before its own packet: the same reading as a Nexus, usually with 16 zeros after it.

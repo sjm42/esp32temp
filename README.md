@@ -525,6 +525,9 @@ byte, from the highest: 0x00, 0x80, 0x40, 0x20, 0x10, 0x88, 0xC4, 0x62. The high
 of the ID, one of the humidity, the battery bit, and the bit worth 12.8 degrees of the temperature. That is why this protocol
 needs 3 identical copies too.
 
+Once in 256 times, the check byte of a [Bresser](#bresser-protocol) is this one as well by chance. If the temperature or humidity would
+then be impossible, or if only the Bresser has been heard with that ID in the last 10 minutes, it is a Bresser.
+
 What is "known" is from the description in [rtl_433](https://github.com/merbanan/rtl_433/blob/master/src/devices/gt_wt_03.c),
 and so is the check byte.
 

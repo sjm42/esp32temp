@@ -600,16 +600,12 @@ mod tests {
                 };
                 let bursts = receive(&encode(sensor, &measured).unwrap());
                 let (bits, copies) = bursts.last().unwrap().best().unwrap();
-                if model.starts_with("bresser")
-                    && bits.value >> 1 & 0xFF == gtwt03_check((bits.value >> 9) as u32).into()
-                {
-                    // Once in 256 times the check byte is by chance that of a GT-WT-03 too, which is what it is then taken for.
-                    continue;
-                }
                 let mut reading = Reading::accept(bits, copies).unwrap();
+                // Once in 256 times one looks like the other. The registry knows better.
                 if model.starts_with("nexus") {
-                    // Once in 256 times it looks like a Rubicson. The registry knows better.
                     reading = reading.as_nexus(bits).unwrap_or(reading);
+                } else if model.starts_with("bresser") {
+                    reading = reading.as_bresser(bits).unwrap_or(reading);
                 }
                 assert_eq!(
                     (reading.sensor(), reading.temp_x10, !reading.battery_ok, reading.button),

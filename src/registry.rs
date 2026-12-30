@@ -95,7 +95,8 @@ impl Registry {
         let result = if Reading::bresser_twin(r.bits).is_some_and(|twin| self.known(twin.sensor(), r.at_s)) {
             Err(Reject::Twin)
         } else {
-            Reading::accept(r.bits, r.repeats).and_then(|reading| self.nexus_or_rubicson(reading, &r))
+            Reading::accept(r.bits, r.repeats)
+                .and_then(|reading| self.nexus_or_rubicson(self.gtwt03_or_bresser(reading, &r), &r))
         };
         if let Ok(reading) = result
             && reading.model == Model::Bresser
@@ -142,6 +143,14 @@ impl Registry {
             && let Ok(mistaken) = twin.result
         {
             self.radio.retain(|s| s.id != mistaken.sensor() || s.count > 1);
+        }
+    }
+
+    /// A packet can fit both by chance. A sensor heard lately tells which one it is.
+    fn gtwt03_or_bresser(&self, reading: Reading, r: &Reception) -> Reading {
+        match reading.as_bresser(r.bits) {
+            Some(bresser) if self.known(bresser.sensor(), r.at_s) && !self.known(reading.sensor(), r.at_s) => bresser,
+            _ => reading,
         }
     }
 
@@ -673,6 +682,40 @@ pub(crate) mod tests {
             },
             ..reception(0, at_s)
         }
+    }
+
+    #[test]
+    fn a_known_sensor_tells_bresser_from_gtwt03() {
+        let bresser = |value: u128, at_s: u64| {
+            let mut r = bresser(at_s);
+            r.bits.value = value;
+            r
+        };
+        let id = |r: Result<Reading, Reject>| r.map(|r| (r.sensor().to_string(), r.temp_x10));
+        // Right check bytes for both. As a GT-WT-03 the second one would be at 131.2 degrees.
+        let (both, not_both) = (0x1C02C624896, 0x1C02C6A4096);
+        let mut registry = Registry::default();
+        assert_eq!(
+            id(registry.record(bresser(not_both, 0))),
+            Ok(("bresser-1-E0".into(), 205))
+        );
+        assert_eq!(
+            id(registry.record(bresser(both, 114))),
+            Ok(("bresser-1-E0".into(), 203))
+        );
+        assert_eq!(
+            id(registry.record(bresser(both, 5000))),
+            Ok(("gtwt03-4-E0".into(), 292))
+        );
+        // Now that one is known.
+        assert_eq!(
+            id(registry.record(bresser(not_both, 5057))),
+            Ok(("bresser-1-E0".into(), 205))
+        );
+        assert_eq!(
+            id(registry.record(bresser(both, 5114))),
+            Ok(("gtwt03-4-E0".into(), 292))
+        );
     }
 
     #[test]
