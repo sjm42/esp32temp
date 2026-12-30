@@ -171,7 +171,12 @@ impl App {
             lock(&self.store)
                 .set_blob(SETTINGS_KEY, &json)
                 .map_err(|e| format!("The settings could not be stored: {e}"))?;
-            *current = new;
+            let removed = std::mem::replace(&mut *current, new).relays;
+            for relay in removed {
+                if current.relays.iter().all(|r| r.id != relay.id) {
+                    self.with_schedule(|s| s.remove(relay.id));
+                }
+            }
         }
         drop(current);
         if effect.mqtt {

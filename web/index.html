@@ -121,12 +121,24 @@
             <p class="hint">Without one, turn this off: its pins can then be used for wired sensors.</p>
             <label class="choice"><input type="checkbox" id="transmit"> Transmit instead of receiving (experimental)</label>
             <p class="hint">The device then acts as wireless sensors and receives none. Values to send come from the
-              Transmit page or the REST API.</p>
+              Transmit page, the REST API or MQTT topics.</p>
             <label class="choice"><input type="radio" name="accept" id="accept_any"> Accept any sensor heard</label>
             <label class="choice"><input type="radio" name="accept" id="accept_listed"> Accept only the sensors
               named below</label>
             <p class="hint">Accepted sensors appear on the overview and are passed on to MQTT and ESPHome. A neighbour's
               sensor may be heard too, so naming yours is safer.</p>
+          </article>
+
+          <article class="panel" id="relays" data-later>
+            <h2>Values to transmit from MQTT</h2>
+            <table id="relayTable" hidden>
+              <thead><tr><th>MQTT topic</th><th>Sensor to act as</th><th>Minutes</th><th></th></tr></thead>
+              <tbody id="relayRows"></tbody>
+            </table>
+            <button type="button" id="addRelay">Add a topic</button>
+            <p class="hint">The broker is that of the MQTT settings below, which have to be on. A value is a plain number, or JSON with
+              <code>temperature</code> such as another esp32temp publishes. When none has come for this many minutes, the sensor is
+              not sent any more.</p>
           </article>
 
           <article class="panel" data-later>

@@ -35,7 +35,7 @@ pub fn run(app: &Arc<App>, mut radio: Radio) -> anyhow::Result<()> {
         app.with_schedule(|s| {
             // Values that came while the radio was started are newer.
             for new in std::mem::replace(s, kept).list() {
-                let _ = s.set(new.id, new.measured, new.keep, now_ms());
+                let _ = s.set(new.id, new.value, now_ms());
             }
         });
     }
@@ -47,10 +47,10 @@ pub fn run(app: &Arc<App>, mut radio: Radio) -> anyhow::Result<()> {
             warn!("{id}: no new value for a long time, not sent any more");
         }
         if let Some(next) = next {
-            match encode(next.id, &next.measured) {
+            match encode(next.id, &next.value.measured) {
                 Ok(signal) => {
                     radio.send(&signal)?;
-                    info!("SENT {} temp {:.1} C", next.id, next.measured.celsius());
+                    info!("SENT {} temp {:.1} C", next.id, next.value.measured.celsius());
                 }
                 Err(e) => warn!("{}: {e}", next.id),
             }

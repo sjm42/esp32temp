@@ -26,7 +26,7 @@ use esp32temp::{
     registry::sensors_json,
     sensor::{Measurement, SensorId},
     settings::MAX_JSON,
-    transmit::Sending,
+    transmit::{self, MAX_AGE_MS, Sending},
 };
 use http_body_util::BodyExt;
 use hyper::server::conn::http1;
@@ -545,7 +545,13 @@ async fn send(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Re
         battery_low: Some(wanted.battery_low),
         ..Measurement::default()
     };
-    app.with_schedule(|s| s.set(wanted.id, measured, wanted.keep, uptime_ms() as i64))
+    let now_ms = uptime_ms() as i64;
+    let value = transmit::Value {
+        measured,
+        updated_ms: now_ms,
+        max_age_ms: (!wanted.keep).then_some(MAX_AGE_MS),
+    };
+    app.with_schedule(|s| s.set(wanted.id, value, now_ms))
         .map_err(refused)?;
     ok(json!({}))
 }
@@ -560,21 +566,30 @@ async fn stop_sending(State(app): State<Arc<App>>, headers: HeaderMap, Path(id):
 
 async fn sending(State(app): State<Arc<App>>) -> Reply {
     let now = uptime_ms() as i64;
+    let relays = app.with_settings(|s| s.relays.clone());
     let list: Vec<_> = app.with_schedule(|s| {
         let value = |s: &Sending| {
             json!({
                 "id": s.id,
-                "temperature": s.measured.celsius(),
-                "battery_low": s.measured.battery_low,
-                "keep": s.keep,
-                "age_s": (now - s.updated_ms).max(0) / 1000,
+                "topic": relays.iter().find(|r| r.id == s.id).map(|r| &r.topic),
+                "temperature": s.value.measured.celsius(),
+                "battery_low": s.value.measured.battery_low,
+                "keep": s.value.max_age_ms.is_none(),
+                "max_age_s": s.value.max_age_ms.map(|ms| ms / 1000),
+                "age_s": (now - s.value.updated_ms).max(0) / 1000,
                 "next_s": (s.due_ms - now).max(0) / 1000,
                 "sent": s.sent,
             })
         };
         s.list().iter().map(value).collect()
     });
-    ok(json!({ "sending": list }))
+    // Without a value, or without one that is new enough
+    let waiting: Vec<_> = relays
+        .iter()
+        .filter(|r| app.with_schedule(|s| s.list().iter().all(|sent| sent.id != r.id)))
+        .map(|r| json!({ "id": r.id, "topic": r.topic }))
+        .collect();
+    ok(json!({ "sending": list, "waiting": waiting }))
 }
 
 async fn settings(State(app): State<Arc<App>>, headers: HeaderMap) -> Reply {

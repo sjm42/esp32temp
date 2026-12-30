@@ -224,13 +224,15 @@ function sendingCard(item) {
     make("h2", { textContent: item.id }),
     make("p", {}, make("span", { className: "temperature" + (item.temperature < 0 ? " cold" : ""), textContent: degrees(item.temperature) })),
     make("dl", { className: "facts" }, ...facts([
+      ["Source", item.topic],
       ["Value from", `${lasting(item.age_s)} ago`],
-      ["Sent until", item.keep ? "stopped" : "10 min old"],
+      ["Sent until", item.keep ? "stopped" : `${lasting(item.max_age_s)} old`],
       ["Battery", item.battery_low ? "Low" : "OK"],
       ["Next", `in ${item.next_s} s`],
       ["Transmissions", item.sent],
     ])));
-  if (status?.admin) {
+  // One with a topic would come back with its next value. It is removed in Settings.
+  if (status?.admin && !item.topic) {
     const stop = make("button", { type: "button", textContent: "Stop" });
     stop.addEventListener("click", handle(async () => {
       await api(`transmit/${item.id}`, "DELETE");
@@ -241,8 +243,15 @@ function sendingCard(item) {
   return card;
 }
 
+function waitingCard(item) {
+  return make("article", { className: "panel card-offline" },
+    make("h2", { textContent: item.id }),
+    make("p", { textContent: "Not sent: no current value" }),
+    make("dl", { className: "facts" }, ...facts([["Source", item.topic]])));
+}
+
 async function showSending() {
-  const { sending } = await api("transmit");
+  const { sending, waiting } = await api("transmit");
   el("transmitState").textContent = !status?.transmit ? "The device is set to receive. This can be changed in Settings."
     : status.radio === "off" ? "The radio is off in Settings."
       : status.radio === "not found" ? "The radio does not answer. Check its wiring."
@@ -250,9 +259,9 @@ async function showSending() {
           : "Nothing is sent, as there are no values." + (status.admin ? "" : " Unlock with the admin token to send one.");
   if (!el("sendId").value) {
     // A new value is most likely for a sensor that is sent already.
-    el("sendId").value = sending[0]?.id ?? "rubicson-" + Math.floor(Math.random() * 256).toString(16).toUpperCase().padStart(2, "0");
+    el("sendId").value = sending.find((item) => !item.topic)?.id ?? "rubicson-" + Math.floor(Math.random() * 256).toString(16).toUpperCase().padStart(2, "0");
   }
-  el("sendingCards").replaceChildren(...sending.map(sendingCard));
+  el("sendingCards").replaceChildren(...sending.map(sendingCard), ...waiting.map(waitingCard));
 }
 
 async function sendValue() {
@@ -397,6 +406,24 @@ function showTable() {
   el("sensorTable").hidden = !el("sensorRows").children.length;
 }
 
+function relayRow({ topic = "", id = "", max_age_min = 10 } = {}) {
+  const remove = make("button", { type: "button", textContent: "Remove" });
+  const row = make("tr", {},
+    make("td", {}, make("input", { value: topic, maxLength: 128, required: true, spellcheck: false, placeholder: "esp32temp/freezer", ariaLabel: "MQTT topic" })),
+    make("td", {}, make("input", { value: id, maxLength: 32, required: true, spellcheck: false, placeholder: "rubicson-5A", ariaLabel: "Sensor to act as" })),
+    make("td", {}, make("input", { type: "number", value: max_age_min, min: 1, max: 1440, required: true, ariaLabel: "Minutes" })),
+    make("td", {}, remove));
+  remove.addEventListener("click", () => { row.remove(); showRelays(); });
+  return row;
+}
+
+function showRelays() {
+  el("relays").hidden = !el("transmit").checked;
+  // An empty field that cannot be seen would keep the form from being sent.
+  if (el("relays").hidden) for (const row of [...el("relayRows").children]) if (!row.querySelector("input").value) row.remove();
+  el("relayTable").hidden = !el("relayRows").children.length;
+}
+
 const TEXTS = {
   wifi: ["ssid", "username", "address", "mask", "gateway", "dns"],
   mqtt: ["uri", "username", "topic", "ca"],
@@ -471,6 +498,8 @@ async function loadSettings() {
   el("esphome").checked = loaded.esphome;
   el("radio").checked = loaded.radio;
   el("transmit").checked = loaded.transmit;
+  el("relayRows").replaceChildren(...loaded.relays.map(relayRow));
+  showRelays();
   el("wiredPins").textContent = gpios();
   el("wired_interval_s").value = loaded.wired.interval_s;
   el("wired_retries").value = loaded.wired.retries;
@@ -501,6 +530,10 @@ async function saveSettings() {
     esphome: el("esphome").checked,
     radio: el("radio").checked,
     transmit: el("transmit").checked,
+    relays: [...el("relayRows").children].map((row) => {
+      const [topic, id, minutes] = row.querySelectorAll("input");
+      return { topic: topic.value.trim(), id: id.value.trim(), max_age_min: Number(minutes.value) };
+    }),
     wired: { interval_s: Number(el("wired_interval_s").value), retries: Number(el("wired_retries").value) },
     accept_any: el("accept_any").checked,
     sensors: [...el("sensorRows").children].map((row) => {
@@ -614,6 +647,8 @@ function bind() {
   el("sendValue").addEventListener("submit", handle(sendValue));
   el("addSensor").addEventListener("click", () => { el("sensorRows").append(sensorRow()); showTable(); });
   el("mqtt_topic").addEventListener("input", showTopic);
+  el("transmit").addEventListener("change", showRelays);
+  el("addRelay").addEventListener("click", () => { el("relayRows").append(relayRow()); showRelays(); });
   el("wifi_ssid").addEventListener("input", () => followPlace("wifi"));
   el("mqtt_uri").addEventListener("input", () => followPlace("mqtt"));
   el("showAll").addEventListener("click", handle(async () => {

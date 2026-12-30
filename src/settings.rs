@@ -6,7 +6,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::sensor::SensorId;
+use crate::{
+    relay::Relay,
+    sensor::SensorId,
+    transmit::{MAX_SENDING, check_id},
+};
 
 pub const MAX_SENSORS: usize = 24;
 /// Larger than any valid settings document, a CA certificate included.
@@ -28,6 +32,8 @@ pub struct Settings {
     pub radio: bool,
     /// Act as wireless sensors with it instead of receiving them. A field of its own, as older firmware reads `radio` too.
     pub transmit: bool,
+    /// Topics whose values it then sends.
+    pub relays: Vec<Relay>,
     pub wired: Wired,
     /// Pass on every sensor heard by radio, not only the listed ones. Wired sensors are always passed on.
     pub accept_any: bool,
@@ -125,6 +131,7 @@ impl Default for Settings {
             esphome: true,
             radio: true,
             transmit: false,
+            relays: Vec::new(),
             wired: Wired::default(),
             accept_any: true,
             sensors: Vec::new(),
@@ -175,6 +182,7 @@ struct Patch {
     esphome: Option<bool>,
     radio: Option<bool>,
     transmit: Option<bool>,
+    relays: Option<Vec<Relay>>,
     wired: WiredPatch,
     accept_any: Option<bool>,
     sensors: Option<Vec<NamedSensor>>,
@@ -263,6 +271,7 @@ impl Settings {
         set(&mut s.esphome, p.esphome);
         set(&mut s.radio, p.radio);
         set(&mut s.transmit, p.transmit);
+        set(&mut s.relays, p.relays);
         set(&mut s.wired.interval_s, p.wired.interval_s);
         set(&mut s.wired.retries, p.wired.retries);
         set(&mut s.accept_any, p.accept_any);
@@ -321,13 +330,7 @@ impl Settings {
             m.username.len() <= 128 && m.password.len() <= 128,
             "The MQTT username or password is longer than 128 bytes",
         )?;
-        check(
-            (1..=64).contains(&m.topic.len())
-                && plain(&m.topic)
-                && !m.topic.contains(['+', '#', '$'])
-                && m.topic.split('/').all(|level| !level.is_empty()),
-            "Invalid MQTT topic",
-        )?;
+        check(topic(&m.topic, 64), "Invalid MQTT topic")?;
         check(
             m.ca.is_empty()
                 || m.ca.len() <= MAX_CA
@@ -335,6 +338,23 @@ impl Settings {
                     && m.ca.ends_with("-----END CERTIFICATE-----"),
             "The CA certificate must be PEM of at most 4000 bytes",
         )?;
+
+        check(
+            self.relays.len() <= MAX_SENDING,
+            &format!("At most {MAX_SENDING} sensors can be sent"),
+        )?;
+        for (i, r) in self.relays.iter().enumerate() {
+            check(topic(&r.topic, 128), "Invalid MQTT topic of a value to send")?;
+            check_id(r.id)?;
+            check(
+                self.relays[..i].iter().all(|other| other.id != r.id),
+                &format!("Sensor {} is to be sent twice", r.id),
+            )?;
+            check(
+                (1..=1440).contains(&r.max_age_min),
+                "A value can be sent for 1 to 1440 minutes",
+            )?;
+        }
 
         check(
             (1..=86_400).contains(&self.wired.interval_s),
@@ -394,7 +414,8 @@ impl Settings {
                 || self.esphome != new.esphome
                 || self.radio != new.radio
                 || self.transmit != new.transmit,
-            mqtt: self.mqtt != new.mqtt,
+            // Topics are subscribed to at the start of a session.
+            mqtt: self.mqtt != new.mqtt || self.relays != new.relays,
         }
     }
 
@@ -432,6 +453,7 @@ impl Settings {
             "esphome": self.esphome,
             "radio": self.radio,
             "transmit": self.transmit,
+            "relays": self.relays,
             "wired": self.wired,
             "accept_any": self.accept_any,
             "sensors": self.sensors,
@@ -464,6 +486,14 @@ fn broker(uri: &str) -> &str {
         Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => name,
         _ => host,
     }
+}
+
+/// A topic to publish to, or to subscribe to without wildcards.
+fn topic(text: &str, max: usize) -> bool {
+    (1..=max).contains(&text.len())
+        && plain(text)
+        && !text.contains(['+', '#', '$'])
+        && text.split('/').all(|level| !level.is_empty())
 }
 
 fn plain(text: &str) -> bool {
@@ -612,6 +642,19 @@ mod tests {
                 json!({"sensors": [{"id": "auriol-8B", "name": "a"}, {"id": "auriol-8b", "name": "b"}]}),
                 "twice",
             ),
+            (json!({"relays": [{"topic": "a/#", "id": "rubicson-5A"}]}), "topic"),
+            (
+                json!({"relays": [{"topic": "a", "id": "rubicson-XX"}]}),
+                "ID of its own",
+            ),
+            (
+                json!({"relays": [{"topic": "a", "id": "rubicson-5A", "max_age_min": 0}]}),
+                "1440",
+            ),
+            (
+                json!({"relays": [{"topic": "a", "id": "rubicson-5A"}, {"topic": "b", "id": "rubicson-5a"}]}),
+                "twice",
+            ),
             (json!({"wired": {"interval_s": 0}}), "86400"),
             (json!({"wired": {"retries": 21}}), "20"),
             (json!({"admin_token": "short"}), "8 to 128"),
@@ -676,6 +719,8 @@ mod tests {
         assert!(effect(json!({"radio": false})).restart);
         assert!(effect(json!({"transmit": true})).restart);
         assert!(!effect(json!({"wired": {"interval_s": 5}})).restart);
+        let relays = effect(json!({"relays": [{"topic": "esp32temp/freezer", "id": "rubicson-5A"}]}));
+        assert!(relays.mqtt && !relays.restart);
         assert_eq!(
             effect(json!({"mqtt": {"topic": "x"}})),
             Effect {
@@ -695,6 +740,13 @@ mod tests {
                 id: SensorId::Wired(rom),
                 name: "x".repeat(32),
                 humidity: true,
+            })
+            .collect();
+        s.relays = (0..MAX_SENDING as u32)
+            .map(|id| Relay {
+                topic: "x".repeat(128),
+                id: SensorId::Radio(crate::sensor::Model::Rubicson, id),
+                max_age_min: 1440,
             })
             .collect();
         assert!(serde_json::to_vec(&s).unwrap().len() < MAX_JSON - 1000);

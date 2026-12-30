@@ -7,6 +7,7 @@ pub mod fsk;
 pub mod logging;
 pub mod publish;
 pub mod registry;
+pub mod relay;
 pub mod sensor;
 pub mod settings;
 pub mod transmit;
@@ -43,6 +44,20 @@ pub fn rfc3339(unix: u64) -> String {
     )
 }
 
+/// The reverse of `rfc3339`. Other forms of RFC 3339 are not read.
+pub fn unix_time(text: &str) -> Option<u64> {
+    let number = |at: std::ops::Range<usize>| text.get(at)?.parse::<u64>().ok();
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    // Days from civil date, after Howard Hinnant.
+    let y = year.checked_sub(u64::from(month <= 2))?;
+    let (era, yoe) = (y / 400, y % 400);
+    let doy = (153 * ((month + 9) % 12) + 2) / 5 + day.checked_sub(1)?;
+    let days = (era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy).checked_sub(719_468)?;
+    let unix = days * 86_400 + number(11..13)? * 3600 + number(14..16)? * 60 + number(17..19)?;
+    // Whatever is wrong with it, it does not come out the same.
+    (rfc3339(unix) == text).then_some(unix)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,5 +75,28 @@ mod tests {
         assert_eq!(rfc3339(0), "1970-01-01T00:00:00Z");
         assert_eq!(rfc3339(1_709_210_096), "2024-02-29T12:34:56Z");
         assert_eq!(rfc3339(1_798_156_799), "2026-12-24T23:59:59Z");
+    }
+
+    #[test]
+    fn reads_utc() {
+        for unix in (0..5_000_000_000).step_by(12_345_678) {
+            assert_eq!(unix_time(&rfc3339(unix)), Some(unix));
+        }
+        for bad in [
+            "",
+            "2026-12-24",
+            "2026-12-24T23:59:59",
+            "2026-12-24T23:59:59+02:00",
+            "2026-02-29T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-00-10T00:00:00Z",
+            "2026-12-00T00:00:00Z",
+            "0000-01-01T00:00:00Z",
+            "2026-12-24T24:00:00Z",
+            "+026-12-24T23:59:59Z",
+            "ääääääääääääääääääää",
+        ] {
+            assert_eq!(unix_time(bad), None, "{bad}");
+        }
     }
 }

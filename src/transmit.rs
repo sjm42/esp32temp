@@ -9,9 +9,11 @@ use crate::{
 
 /// Each sends for about half a second a minute. The band allows a tenth of the time.
 pub const MAX_SENDING: usize = 4;
-/// A value older than this is not sent any more, so that a display cannot show it for good. Receivers take a sensor for
-/// offline after the same time.
+/// By default, a value older than this is not sent any more, so that a display cannot show it for good. Receivers take a
+/// sensor for offline after the same time.
 pub const MAX_AGE_MS: i64 = 600_000;
+/// The clock for the time without power is not accurate enough to keep the rhythm any longer.
+const MAX_RESTART_MS: i64 = 600_000;
 /// Room for a saved schedule. Four of the longest entries fit.
 pub const SAVED_LEN: usize = 640;
 
@@ -67,6 +69,11 @@ pub fn encode(id: SensorId, measured: &Measurement) -> Result<Signal, &'static s
     }
 }
 
+/// Whether a sensor with this ID can be sent at all, or why not.
+pub fn check_id(id: SensorId) -> Result<(), &'static str> {
+    encode(id, &Measurement::default()).map(drop)
+}
+
 /// As the sensors of the Bright 021295, the Horisont 193002 and the MTX 86-01355 send it. All recorded pulses and gaps are
 /// multiples of 500 us.
 fn rubicson(id: u8, measured: &Measurement) -> Result<Signal, &'static str> {
@@ -102,14 +109,26 @@ fn period_ms(_: SensorId) -> i64 {
     57_000
 }
 
+/// What to send, and for how long.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Value {
+    pub measured: Measurement,
+    /// When it was measured. Negative: before the restart.
+    pub updated_ms: i64,
+    /// None: send it until it is removed, however old it gets.
+    pub max_age_ms: Option<i64>,
+}
+
+impl Value {
+    fn expired(&self, now_ms: i64) -> bool {
+        self.max_age_ms.is_some_and(|max| now_ms - self.updated_ms > max)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sending {
     pub id: SensorId,
-    pub measured: Measurement,
-    /// When the value arrived. Negative: before the restart.
-    pub updated_ms: i64,
-    /// Send it until it is removed, however old it gets.
-    pub keep: bool,
+    pub value: Value,
     /// Transmissions so far.
     pub sent: u32,
     /// When the next one is planned.
@@ -122,7 +141,8 @@ struct Saved {
     id: SensorId,
     temp_x100: i16,
     low: Option<bool>,
-    keep: bool,
+    hum: Option<u8>,
+    max_ms: Option<i64>,
     sent: u32,
     age_ms: i64,
     due_ms: i64,
@@ -142,12 +162,14 @@ pub struct Schedule {
 
 impl Schedule {
     /// A new sensor is sent at once. A new value of a known one waits for its turn, as the period has to stay the same.
-    /// `keep` is for values typed by someone, which have no source that could fail.
-    pub fn set(&mut self, id: SensorId, measured: Measurement, keep: bool, now_ms: i64) -> Result<(), String> {
-        encode(id, &measured)?;
+    pub fn set(&mut self, id: SensorId, value: Value, now_ms: i64) -> Result<(), String> {
+        encode(id, &value.measured)?;
+        if value.expired(now_ms) {
+            return Err("The value is too old".into());
+        }
         self.expire(now_ms);
         if let Some(known) = self.sending.iter_mut().find(|s| s.id == id) {
-            (known.measured, known.keep, known.updated_ms) = (measured, keep, now_ms);
+            known.value = value;
             return Ok(());
         }
         if self.sending.len() >= MAX_SENDING {
@@ -155,9 +177,7 @@ impl Schedule {
         }
         self.sending.push(Sending {
             id,
-            measured,
-            updated_ms: now_ms,
-            keep,
+            value,
             sent: 0,
             due_ms: now_ms,
         });
@@ -177,9 +197,9 @@ impl Schedule {
 
     /// Drops the sensors whose value is too old, and returns their IDs.
     pub fn expire(&mut self, now_ms: i64) -> Vec<SensorId> {
-        let old = |s: &Sending| !s.keep && now_ms - s.updated_ms > MAX_AGE_MS;
-        let expired = self.sending.iter().filter(|s| old(s)).map(|s| s.id).collect();
-        self.sending.retain(|s| !old(s));
+        let old = self.sending.iter().filter(|s| s.value.expired(now_ms));
+        let expired = old.map(|s| s.id).collect();
+        self.sending.retain(|s| !s.value.expired(now_ms));
         expired
     }
 
@@ -206,11 +226,12 @@ impl Schedule {
             .iter()
             .map(|s| Saved {
                 id: s.id,
-                temp_x100: s.measured.temp_x100,
-                low: s.measured.battery_low,
-                keep: s.keep,
+                temp_x100: s.value.measured.temp_x100,
+                low: s.value.measured.battery_low,
+                hum: s.value.measured.humidity,
+                max_ms: s.value.max_age_ms,
                 sent: s.sent,
-                age_ms: now_ms - s.updated_ms,
+                age_ms: now_ms - s.value.updated_ms,
                 due_ms: s.due_ms - now_ms,
             })
             .collect();
@@ -233,7 +254,7 @@ impl Schedule {
         }
         let (saved_at, sensors): (i64, Vec<Saved>) = serde_json::from_slice(&saved[6..end]).ok()?;
         let passed = clock_ms - saved_at;
-        if !(0..=MAX_AGE_MS).contains(&passed) {
+        if !(0..=MAX_RESTART_MS).contains(&passed) {
             return None;
         }
         let sending = sensors.into_iter().map(|s| {
@@ -241,13 +262,16 @@ impl Schedule {
             let period = period_ms(s.id);
             Sending {
                 id: s.id,
-                measured: Measurement {
-                    temp_x100: s.temp_x100,
-                    battery_low: s.low,
-                    ..Measurement::default()
+                value: Value {
+                    measured: Measurement {
+                        temp_x100: s.temp_x100,
+                        humidity: s.hum,
+                        battery_low: s.low,
+                        channel: None,
+                    },
+                    updated_ms: now_ms - passed - s.age_ms,
+                    max_age_ms: s.max_ms,
                 },
-                updated_ms: now_ms - passed - s.age_ms,
-                keep: s.keep,
                 sent: s.sent,
                 due_ms: now_ms - passed + s.due_ms + (late + period - 1) / period * period,
             }
@@ -255,7 +279,7 @@ impl Schedule {
         Some(Self {
             sending: sending
                 // Another version may have sent what this one cannot.
-                .filter(|s| encode(s.id, &s.measured).is_ok())
+                .filter(|s| encode(s.id, &s.value.measured).is_ok())
                 .take(MAX_SENDING)
                 .collect(),
         })
@@ -273,6 +297,19 @@ mod tests {
             temp_x100,
             ..Measurement::default()
         }
+    }
+
+    /// As it arrives now, for the usual time or until it is removed.
+    fn value(measured: Measurement, keep: bool, now_ms: i64) -> Value {
+        Value {
+            measured,
+            updated_ms: now_ms,
+            max_age_ms: (!keep).then_some(MAX_AGE_MS),
+        }
+    }
+
+    fn set(s: &mut Schedule, id: SensorId, measured: Measurement, keep: bool, now_ms: i64) -> Result<(), String> {
+        s.set(id, value(measured, keep, now_ms), now_ms)
     }
 
     fn id(text: &str) -> SensorId {
@@ -371,9 +408,7 @@ mod tests {
             ("auriol-8B", 2000, "Only Rubicson"),
             ("28FF641E8216031C", 2000, "wired"),
         ] {
-            let e = Schedule::default()
-                .set(id(sensor), measured(temp_x100), false, 0)
-                .unwrap_err();
+            let e = set(&mut Schedule::default(), id(sensor), measured(temp_x100), false, 0).unwrap_err();
             assert!(e.contains(part), "{e}");
         }
     }
@@ -382,15 +417,15 @@ mod tests {
     fn keeps_the_period() {
         let mut schedule = Schedule::default();
         let (a, b) = (id("rubicson-5A"), id("rubicson-5B"));
-        schedule.set(a, measured(2000), false, 1000).unwrap();
-        schedule.set(b, measured(500), false, 11_000).unwrap();
+        set(&mut schedule, a, measured(2000), false, 1000).unwrap();
+        set(&mut schedule, b, measured(500), false, 11_000).unwrap();
         assert_eq!(schedule.due(1000).unwrap().id, a);
         assert_eq!(schedule.due(11_000).unwrap().id, b);
         // A new value does not change when it is sent, and neither does being late.
-        schedule.set(a, measured(2100), false, 30_000).unwrap();
+        set(&mut schedule, a, measured(2100), false, 30_000).unwrap();
         assert_eq!(schedule.due(57_999), None);
         let sent = schedule.due(58_400).unwrap();
-        assert_eq!((sent.id, sent.measured.temp_x100, sent.sent), (a, 2100, 2));
+        assert_eq!((sent.id, sent.value.measured.temp_x100, sent.sent), (a, 2100, 2));
         assert_eq!(schedule.due(68_000).unwrap().id, b);
         assert_eq!(schedule.due(114_999), None);
         assert_eq!(schedule.due(115_000).unwrap().id, a);
@@ -404,12 +439,14 @@ mod tests {
     fn old_values_are_not_sent() {
         let mut schedule = Schedule::default();
         let sensor = id("rubicson-5A");
-        schedule.set(sensor, measured(-1800), false, 0).unwrap();
+        set(&mut schedule, sensor, measured(-1800), false, 0).unwrap();
         assert!(schedule.expire(MAX_AGE_MS).is_empty());
         assert_eq!(schedule.expire(MAX_AGE_MS + 1), [sensor]);
         assert_eq!(schedule.due(MAX_AGE_MS + 1), None);
+        // One that is too old already does not replace the last one.
+        assert!(schedule.set(sensor, value(measured(0), false, 0), 700_000).is_err());
         // It starts again with a new value.
-        schedule.set(sensor, measured(-1800), false, 700_000).unwrap();
+        set(&mut schedule, sensor, measured(-1800), false, 700_000).unwrap();
         assert!(schedule.due(700_000).is_some());
     }
 
@@ -417,11 +454,11 @@ mod tests {
     fn kept_values_are_sent_until_removed() {
         let mut schedule = Schedule::default();
         let sensor = id("rubicson-5A");
-        schedule.set(sensor, measured(2100), true, 0).unwrap();
+        set(&mut schedule, sensor, measured(2100), true, 0).unwrap();
         assert!(schedule.expire(100 * MAX_AGE_MS).is_empty());
         assert!(schedule.due(100 * MAX_AGE_MS).is_some());
         // A source that takes over can fail again.
-        schedule.set(sensor, measured(2100), false, 100 * MAX_AGE_MS).unwrap();
+        set(&mut schedule, sensor, measured(2100), false, 100 * MAX_AGE_MS).unwrap();
         assert_eq!(schedule.expire(102 * MAX_AGE_MS), [sensor]);
     }
 
@@ -433,9 +470,9 @@ mod tests {
             battery_low: Some(true),
             ..measured(-660)
         };
-        before.set(a, low, true, 1000).unwrap();
+        set(&mut before, a, low, true, 1000).unwrap();
         before.due(1000).unwrap();
-        before.set(b, measured(500), false, 31_000).unwrap();
+        set(&mut before, b, measured(500), false, 31_000).unwrap();
         before.due(31_000).unwrap();
         // Next are a at 58 s and b at 88 s.
         let saved = before.save(50_000, 7_000_000).unwrap();
@@ -443,9 +480,15 @@ mod tests {
         // The new uptime is 2 s when 5 s have passed, so 55 s of the old one.
         let mut after = Schedule::restore(&saved, 2000, 7_005_000).unwrap();
         let [first, second] = after.list() else { panic!() };
-        assert_eq!((first.id, first.measured, first.keep, first.sent), (a, low, true, 1));
-        assert_eq!((first.due_ms, first.updated_ms), (5000, 1000 - 53_000));
-        assert_eq!((second.due_ms, second.keep), (88_000 - 53_000, false));
+        assert_eq!(
+            (first.id, first.value.measured, first.value.max_age_ms, first.sent),
+            (a, low, None, 1)
+        );
+        assert_eq!((first.due_ms, first.value.updated_ms), (5000, 1000 - 53_000));
+        assert_eq!(
+            (second.due_ms, second.value.max_age_ms),
+            (88_000 - 53_000, Some(MAX_AGE_MS))
+        );
         assert_eq!(after.due(4999), None);
         assert_eq!(after.due(5000).unwrap().sent, 2);
         // The age counts from before the restart.
@@ -464,7 +507,7 @@ mod tests {
     #[test]
     fn restores_only_what_is_valid() {
         let mut schedule = Schedule::default();
-        schedule.set(id("rubicson-5A"), measured(2100), true, 0).unwrap();
+        set(&mut schedule, id("rubicson-5A"), measured(2100), true, 0).unwrap();
         let saved = schedule.save(0, 1000).unwrap();
         assert!(Schedule::restore(&saved, 0, 1000 + MAX_AGE_MS).is_some());
         // Too long ago, or the clock has started again
@@ -486,12 +529,15 @@ mod tests {
     fn a_full_schedule_can_be_saved() {
         let longest = Sending {
             id: id("rubicson-5A"),
-            measured: Measurement {
-                battery_low: Some(false),
-                ..measured(-5000)
+            value: Value {
+                measured: Measurement {
+                    battery_low: Some(false),
+                    humidity: Some(100),
+                    ..measured(-5000)
+                },
+                updated_ms: -(1 << 42),
+                max_age_ms: Some(1 << 42),
             },
-            updated_ms: -(1 << 42),
-            keep: false,
             sent: u32::MAX,
             due_ms: 57_000,
         };
@@ -507,19 +553,20 @@ mod tests {
     fn only_so_many_at_once() {
         let mut schedule = Schedule::default();
         for n in 0..MAX_SENDING as u32 {
-            schedule
-                .set(SensorId::Radio(Model::Rubicson, n), measured(0), false, 0)
-                .unwrap();
+            set(
+                &mut schedule,
+                SensorId::Radio(Model::Rubicson, n),
+                measured(0),
+                false,
+                0,
+            )
+            .unwrap();
         }
-        assert!(schedule.set(id("rubicson-5A"), measured(0), false, 0).is_err());
+        assert!(set(&mut schedule, id("rubicson-5A"), measured(0), false, 0).is_err());
         // One that is removed makes room, and so do old ones.
         assert!(schedule.remove(id("rubicson-00")) && !schedule.remove(id("rubicson-00")));
-        assert!(schedule.set(id("rubicson-5B"), measured(0), false, 0).is_ok());
-        assert!(schedule.set(id("rubicson-5A"), measured(0), false, 0).is_err());
-        assert!(
-            schedule
-                .set(id("rubicson-5A"), measured(0), false, MAX_AGE_MS + 1)
-                .is_ok()
-        );
+        assert!(set(&mut schedule, id("rubicson-5B"), measured(0), false, 0).is_ok());
+        assert!(set(&mut schedule, id("rubicson-5A"), measured(0), false, 0).is_err());
+        assert!(set(&mut schedule, id("rubicson-5A"), measured(0), false, MAX_AGE_MS + 1).is_ok());
     }
 }

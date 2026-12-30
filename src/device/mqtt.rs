@@ -1,4 +1,4 @@
-//! MQTT publisher, plain or over TLS.
+//! MQTT publisher, plain or over TLS. For the transmitter it also subscribes to topics.
 
 use std::{
     collections::BTreeMap,
@@ -11,14 +11,16 @@ use std::{
 
 use esp32temp::{
     publish::{Kind, Message, Topics},
+    relay::{self, Relay},
     settings::Mqtt,
+    transmit::Value,
 };
 use log::{info, warn};
 
 use super::{
-    app::{App, uptime_s, utc},
+    app::{App, uptime_ms, uptime_s, utc},
     http,
-    mqtt_client::{Client, Trust, set_global_store},
+    mqtt_client::{Client, Incoming, Trust, set_global_store},
 };
 
 const TICK: Duration = Duration::from_millis(300);
@@ -26,6 +28,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(25);
 const QUEUE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Longer than a TLS handshake takes. A broker that does not answer keeps web requests waiting for no longer than this.
 const HANDSHAKE: Duration = Duration::from_secs(3);
+/// For the clock to be set. Without it nobody knows how old a stored message is, and the broker sends those only once.
+const CLOCK_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub fn run(app: &App) -> anyhow::Result<()> {
     let mut backoff = 1;
@@ -86,6 +90,25 @@ fn retain(client: &Client, topic: &str, payload: &str) -> anyhow::Result<()> {
         sleep(Duration::from_millis(20));
     }
     Ok(())
+}
+
+/// Hands a value on to the transmitter.
+fn take(app: &App, relays: &[Relay], message: &Incoming) {
+    let parsed = relay::parse(&message.payload, message.retained, utc());
+    for relay in relays.iter().filter(|r| r.topic == message.topic) {
+        let result = parsed.map_err(String::from).and_then(|(measured, age_s)| {
+            let now_ms = uptime_ms() as i64;
+            let value = Value {
+                measured,
+                updated_ms: now_ms.saturating_sub_unsigned(age_s.saturating_mul(1000)),
+                max_age_ms: Some(relay.max_age_ms()),
+            };
+            app.with_schedule(|s| s.set(relay.id, value, now_ms))
+        });
+        if let Err(e) = result {
+            warn!("MQTT: {} for {} is not used: {e}", message.topic, relay.id);
+        }
+    }
 }
 
 /// One connection, until it ends. Returns why.
@@ -161,9 +184,25 @@ fn session(app: &App, m: &Mqtt, announced: &mut BTreeMap<String, Kind>) -> anyho
         }
         Ok(())
     };
+    let relays = app.with_settings(|s| {
+        let sends = s.radio && s.transmit;
+        if sends { s.relays.clone() } else { Vec::new() }
+    });
+    let connected = Instant::now();
+    let mut subscribed = false;
     // Until the first messages are on their way.
     let mut room = Some(room);
     while !client.ended() {
+        if !subscribed && (utc().is_some() || connected.elapsed() > CLOCK_TIMEOUT) {
+            subscribed = true;
+            for relay in &relays {
+                client.subscribe(&relay.topic)?;
+                info!("MQTT: {} is sent as {}", relay.topic, relay.id);
+            }
+        }
+        while let Some(message) = client.receive() {
+            take(app, &relays, &message);
+        }
         if app.address().is_none() {
             return Ok("Wi-Fi is down");
         }
