@@ -249,7 +249,8 @@ async function showSending() {
         : sending.length ? "The device acts as these wireless sensors."
           : "Nothing is sent, as there are no values." + (status.admin ? "" : " Unlock with the admin token to send one.");
   if (!el("sendId").value) {
-    el("sendId").value = "rubicson-" + Math.floor(Math.random() * 256).toString(16).toUpperCase().padStart(2, "0");
+    // A new value is most likely for a sensor that is sent already.
+    el("sendId").value = sending[0]?.id ?? "rubicson-" + Math.floor(Math.random() * 256).toString(16).toUpperCase().padStart(2, "0");
   }
   el("sendingCards").replaceChildren(...sending.map(sendingCard));
 }

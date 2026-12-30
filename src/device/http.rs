@@ -545,7 +545,7 @@ async fn send(State(app): State<Arc<App>>, headers: HeaderMap, body: Body) -> Re
         battery_low: Some(wanted.battery_low),
         ..Measurement::default()
     };
-    app.with_schedule(|s| s.set(wanted.id, measured, wanted.keep, uptime_ms()))
+    app.with_schedule(|s| s.set(wanted.id, measured, wanted.keep, uptime_ms() as i64))
         .map_err(refused)?;
     ok(json!({}))
 }
@@ -559,7 +559,7 @@ async fn stop_sending(State(app): State<Arc<App>>, headers: HeaderMap, Path(id):
 }
 
 async fn sending(State(app): State<Arc<App>>) -> Reply {
-    let now = uptime_ms();
+    let now = uptime_ms() as i64;
     let list: Vec<_> = app.with_schedule(|s| {
         let value = |s: &Sending| {
             json!({
@@ -567,8 +567,8 @@ async fn sending(State(app): State<Arc<App>>) -> Reply {
                 "temperature": s.measured.celsius(),
                 "battery_low": s.measured.battery_low,
                 "keep": s.keep,
-                "age_s": now.saturating_sub(s.updated_ms) / 1000,
-                "next_s": s.due_ms.saturating_sub(now) / 1000,
+                "age_s": (now - s.updated_ms).max(0) / 1000,
+                "next_s": (s.due_ms - now).max(0) / 1000,
                 "sent": s.sent,
             })
         };

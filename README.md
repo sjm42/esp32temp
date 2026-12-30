@@ -231,7 +231,10 @@ A new sensor is sent at once and then every 57 s, like the real one, with the la
 bit. Up to 4 sensors can be sent, each with an ID that no real sensor nearby has.
 
 **A value older than 10 minutes is not sent any more,** so that a display cannot show it for good. One from the Transmit page,
-or with `"keep": true`, is sent until it is stopped. Values are not kept over a restart.
+or with `"keep": true`, is sent until it is stopped.
+
+**Values survive a restart and an update, but not a power cut.** They go on in the same rhythm, from memory that a restart does not
+clear. Nothing is written to flash for it.
 
 **To pair a display,** take the batteries out of its own sensor, so that it cannot choose that one. Then take those of the display
 out for a moment, and put them back while a value is sent. The two displays in the picture followed each new value and the battery
@@ -239,8 +242,10 @@ state. The Clas Ohlson shows -50.0 to 70.0 °C, which is all that can be sent, a
 that they show LL.L, above it HH.H. The Clas Ohlson works although its own sensor uses the [Bresser protocol](#bresser-protocol),
 probably as that sends every reading as a Nexus too.
 
-**Displays listen only when the next transmission is due.** After a restart of the device, or after Stop and a new Send, they can
-stay at the old value without a warning. Pair them again then.
+**Displays listen only when the next transmission is due,** counted from the last one they received. The Clas Ohlson followed one
+that came up to 1.3 s early or 0.7 s late, but not 1.6 s early or 1.0 s late. For the Suomen Lämpömittari it was 0.8 s early or
+0.4 s late, but not 1.0 s early or 0.7 s late. After a power cut, or after Stop and a new Send, they can stay at the old value
+without a warning. Pair them again then.
 
 ## REST API
 
@@ -564,7 +569,7 @@ lengths are printed as rejected.
 | `src/device/transmitter.rs`   | Send loop                                                  |
 | `src/device/console.rs`       | Keys and settings over USB serial                          |
 | `src/device/logging.rs`       | Log lines with date and time, on USB and kept for the network |
-| `src/device/crash.rs`         | Keeps the reason for a crash over the restart, for the log |
+| `src/device/crash.rs`         | Keeps the reason for a crash and the transmitter's schedule over a restart |
 | `src/device/wifi.rs`          | Station, setup network, clock and mDNS                     |
 | `src/device/http.rs`          | Web pages and REST API                                     |
 | `src/device/mqtt.rs`          | MQTT sessions; `mqtt_client.rs` wraps ESP-IDF's client     |
