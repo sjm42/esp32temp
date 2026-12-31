@@ -1,7 +1,8 @@
 # esp32temp
 
 Firmware for an ESP32-C3 that reads wired and cheap wireless temperature sensors, and passes them on to Home Assistant and
-others. It builds for the ESP32 too, but has not been tested on one yet.
+others. It can also act as such wireless sensors for shop displays. It builds for the ESP32 too, but has not been tested on one
+yet.
 
 <a href="docs/overview.png"><img src="docs/overview.png" width="600" alt="The Overview page with a freezer and a fridge"></a>
 
@@ -28,8 +29,8 @@ others. It builds for the ESP32 too, but has not been tested on one yet.
   [GT-WT-03](#gt-wt-03-protocol), [Nexus](#nexus-protocol), [Prologue](#prologue-protocol), [Rubicson](#rubicson-protocol)
 - [Code](#code)
 
-Another document has the [supported hardware](docs/supported-hardware.md), with pictures and prices. The [changelog](CHANGELOG.md) tells what each
-version changed, and what to do when updating.
+Another document has the [supported hardware](docs/supported-hardware.md), with pictures and prices. The
+[changelog](CHANGELOG.md) tells what each version changed, and what to do when updating.
 
 ## Features
 
@@ -67,7 +68,7 @@ version changed, and what to do when updating.
 **Operation**
 
 - [First use](#first-use) without cables: the device opens a Wi-Fi network of its own for the settings
-- Wi-Fi with WPA2 or WPA2 Enterprise, DHCP or a fixed address, and a `.local` name (mDNS)
+- Wi-Fi with WPA2 or WPA2 Enterprise, or without a password (not tried yet), DHCP or a fixed address, and a `.local` name (mDNS)
 - [Firmware updates](#build-flash-test) over the network, uploaded or downloaded by HTTP or HTTPS. A version that does not start
   is rolled back
 - [Log](#log) over the network or USB, with the reason of the last crash
@@ -115,7 +116,7 @@ The device was built and tested with these parts, and the [case](case) is made f
 | Part | Description |
 | --- | --- |
 | [WeAct ESP32C3 development board](https://www.aliexpress.com/item/1005004960064227.html) | ESP32-C3FH4 with 4 MB flash and 400 kB RAM, Wi-Fi antenna on the board, USB-C, BOOT and EN buttons. [Data from the maker](https://github.com/WeActStudio/WeActStudio.ESP32C3CoreBoard) |
-| [CC1101 wireless module with SMA antenna, 433 MHz](https://www.aliexpress.com/item/1005004333776584.html) | Receives the wireless sensors. 2x4 pin header, SMA socket and a 433 MHz antenna. Runs on 3.3 V, not 5 V |
+| [CC1101 wireless module with SMA antenna, 433 MHz](https://www.aliexpress.com/item/1005004333776584.html) | Receives the wireless sensors, or [acts as them](#transmitting). 2x4 pin header, SMA socket and a 433 MHz antenna. Runs on 3.3 V, not 5 V |
 | DS18B20 and a 4.7 kOhm resistor | For wired sensors, if any |
 
 The links are to the products that were bought, not advertisements. Any other ESP32-C3 or ESP32 board needs 4 MB flash too. It
@@ -171,7 +172,14 @@ an image contains the password. To set the admin token on the device, use the se
 ## Adding sensors
 
 Accepted sensors are on the Overview, and go to MQTT and ESPHome too. A new device accepts every wireless sensor it hears,
-those of the neighbours included. To have only your own:
+those of the neighbours included.
+
+<a href="docs/overview-any.png"><img src="docs/overview-any.png" width="600" alt="The Overview page with six sensors without names"></a>
+
+Here nothing has been named yet, so the sensors are shown by their IDs. Auriol 5A and Rubicson FF are not real sensors, but another
+esp32temp that [sends](#transmitting) the temperature of the freezer.
+
+To have only your own:
 
 1. Unlock the page with the admin token.
 2. Put the batteries into one sensor, and set its channel if it has a switch.
@@ -206,6 +214,9 @@ of this one was weak, at -79 dBm.
 **For a good signal,** hang or stand the sensors upright, as their mounting holes are meant for, with the board's antenna
 upright too. One that was not upright was received over 20 dB weaker. Listen and the Overview show the signal in dBm, and the
 closer to zero, the better. Around -80 only about half of the transmissions get through.
+
+**If sensors with a strong signal are missed,** try another USB cable and power supply. With its first ones, one board heard almost
+nothing of a sensor that the board beside it always heard. With others it heard everything.
 
 **Wired sensors** are found by themselves and always accepted. With several, warm one with your fingers to see which it is, and
 name it in Settings with the ID from the Overview.
@@ -267,6 +278,10 @@ It can act as any wireless sensor that it can receive:
 All of them arrive at another esp32temp, and are bit for bit what the real sensors were recorded to send. The ID of an Auriol does
 not have its channel, so it is given as `"channel": 2`.
 
+<a href="docs/transmit.png"><img src="docs/transmit.png" width="600" alt="The Transmit page, sending a freezer's temperature as two sensors"></a>
+
+Here the reading of one freezer comes from an MQTT topic and is sent as two sensors, for displays of two kinds.
+
 Values come from [MQTT topics](#values-from-mqtt), from the Transmit page, which takes the place of Listen, or over the REST API:
 
 ```sh
@@ -302,9 +317,9 @@ A message that the broker had stored is used only if its `last_heard` tells how 
 ### Displays
 
 **To pair a display,** take the batteries out of its own sensor, so that it cannot choose that one. Then take those of the display
-out for a moment, and put them back while a value is sent. The two displays in the picture followed each new value and the battery
-state. The Clas Ohlson shows -50.0 to 70.0 °C, which is all that can be sent, and the Suomen Lämpömittari -40.0 to 70.0 °C. Below
-that they show LL.L, above it HH.H.
+out for a moment, and put them back shortly before the next transmission. The Transmit page shows when it is due. The two displays
+in the picture followed each new value and the battery state. The Clas Ohlson shows -50.0 to 70.0 °C, which is all that can be
+sent, and the Suomen Lämpömittari -40.0 to 70.0 °C. Below that they show LL.L, above it HH.H.
 
 **A display may accept other protocols than that of its own sensor.** The sensor of the Clas Ohlson uses the
 [Bresser protocol](#bresser-protocol), which sends every reading as a Nexus too, and that part is enough for the display. The Auriol
@@ -314,6 +329,9 @@ went on with a Nexus of the same ID and channel in the place of an Auriol.
 that came up to 1.3 s early or 0.7 s late, but not 1.6 s early or 1.0 s late. For the Suomen Lämpömittari it was 0.8 s early or
 0.4 s late, but not 1.0 s early or 0.7 s late. After a power cut, the reset button, or Stop and a new Send, they can stay at
 the old value without a warning. Pair them again then.
+
+**When two sensors are due at once,** the second one is sent a second or more late, as receivers need a pause between them. A
+display can miss that transmission. It keeps its rhythm and shows the next one.
 
 ## REST API
 
@@ -415,7 +433,7 @@ The URL can be `http://` or `https://`. The server's certificate must be from a 
 check is turned off on the page, or with `"verify": false` in the request. Turn it off for a self-signed certificate. The
 connection is then encrypted, but anyone able to intercept it can install firmware of their own.
 
-An image takes 1.91 of the 2.03 MB of a slot. RAM is the tighter limit: some 72 KB is free with MQTT over TLS. A download
+An image takes 1.98 of the 2.03 MB of a slot. RAM is the tighter limit: some 72 KB is free with MQTT over TLS. A download
 over HTTPS needs most of that, so MQTT pauses during an update. Everything but the log then gets only the answer that an
 update is running.
 
@@ -638,6 +656,7 @@ lengths are printed as rejected.
 | `src/sensor.rs`               | Sensor IDs and what all sensors have in common             |
 | `src/registry.rs`             | What was heard, and the latest reading of each sensor      |
 | `src/settings.rs`             | Settings, their validation and the admin token             |
+| `src/logging.rs`              | Time of the log lines, and the latest ones for the network |
 | `src/publish.rs`              | MQTT topics and Home Assistant discovery                   |
 | `src/esphome.rs`              | ESPHome native API protocol                                |
 | `src/device/app.rs`           | State shared by the tasks, and settings in flash           |

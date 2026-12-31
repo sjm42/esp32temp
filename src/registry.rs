@@ -11,7 +11,7 @@ use crate::{
     settings::{NamedSensor, Settings},
 };
 
-/// For radio sensors. They send every 57 to 79 s, so this is some eight missed transmissions.
+/// For radio sensors. They send every 50 to 158 s, so this is at least three missed transmissions.
 pub const OFFLINE_AFTER_S: u64 = 600;
 const MAX_HEARD: usize = 40;
 /// At most 1.4 s were seen between the two forms of a Bresser's reading.
