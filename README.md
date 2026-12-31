@@ -195,11 +195,11 @@ To have only your own:
 switch. Names are changed, and sensors removed, under Names in Settings. The Overview has the sensors in the order of that list.
 Up to 24 can be named, and adding them needs no restart. [MQTT topics](#mqtt) follow the names, so each has to be different.
 
-<a href="docs/listen.png"><img src="docs/listen.png" width="600" alt="The Listen page, paused, with sensors of six types"></a>
+<a href="docs/listen.png"><img src="docs/listen.png" width="600" alt="The Listen page with sensors that have not been added yet"></a>
 
-Here the list is paused. The freezer and the fridge have been added already, so they are shown with their names and without
-buttons. An older packet of the same sensor has none either. A few packets that are "Not accepted" are normal: the signal
-of this one was weak, at -79 dBm.
+Here no sensor has been added yet. The buttons are under the latest packet of each sensor, and older ones have none. A sensor that
+has been added is shown with its name and without these buttons, and the others then get **Replace a sensor…** too. A few packets
+that are "Not accepted" are normal, mostly when the signal is weak.
 
 **To tell which sensor is which,** add them one at a time, before the next one has batteries. If they are all running already:
 
