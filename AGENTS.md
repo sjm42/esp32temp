@@ -33,3 +33,8 @@ Use the latest published versions, except `libc`: see the comment in `Cargo.toml
 
 Short, imperative subjects. Add a body when runtime behaviour, defaults or flashing change. For behaviour that only hardware
 can show, say what was tested on which board, and what was not.
+
+## Changelog
+
+Changes that users notice go under Unreleased in `CHANGELOG.md`, in the same commit, or with their hash if added later. A release
+moves them under its version and date.

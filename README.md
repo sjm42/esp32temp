@@ -28,7 +28,8 @@ others. It builds for the ESP32 too, but has not been tested on one yet.
   [GT-WT-03](#gt-wt-03-protocol), [Nexus](#nexus-protocol), [Prologue](#prologue-protocol), [Rubicson](#rubicson-protocol)
 - [Code](#code)
 
-Another document has the [supported hardware](docs/supported-hardware.md), with pictures and prices.
+Another document has the [supported hardware](docs/supported-hardware.md), with pictures and prices. The [changelog](CHANGELOG.md) tells what each
+version changed, and what to do when updating.
 
 ## Features
 
