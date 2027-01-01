@@ -437,9 +437,8 @@ An image takes 1.98 of the 2.03 MB of a slot. RAM is the tighter limit: some 72 
 over HTTPS needs most of that, so MQTT pauses during an update. Everything but the log then gets only the answer that an
 update is running.
 
-Dependencies follow the latest releases, except `libc`, held at 0.2.191: 0.2.192 does not build with esp-idf-sys 0.39.0.
-After changing the ESP-IDF components in `Cargo.toml`, also delete `components_esp32*.lock` and touch
-`sdkconfig.defaults`, or the old versions stay in use.
+Dependencies follow the latest releases. After changing the ESP-IDF components in `Cargo.toml`, also delete
+`components_esp32*.lock` and touch `sdkconfig.defaults`, or the old versions stay in use.
 
 ## Log
 

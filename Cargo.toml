@@ -23,13 +23,10 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 cc1101 = { version = "0.1", features = ["std"] }
 esp-idf-hal = "0.48"
 esp-idf-svc = "0.54"
-esp-idf-sys = { version = "0.39", features = ["binstart"] }
+esp-idf-sys = { version = "0.39.1", features = ["binstart"] }
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["service", "tokio"] }
-# Held back: 0.2.192 has no `flock` for ESP-IDF, which esp-idf-sys 0.39.0 checks for. The release after that drops the
-# check (https://github.com/esp-rs/esp-idf/issues/673). Everything else follows the latest release.
-libc = "=0.2.191"
 log = "0.4"
 tokio = { version = "1", features = ["rt", "net", "time", "io-util", "sync"] }
 

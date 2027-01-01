@@ -7,6 +7,8 @@ Dependencies were updated almost daily, in some 730 commits that are not listed.
 
 ## Unreleased
 
+- `libc` is no longer held back: esp-idf-sys 0.39.1 builds with its latest release
+
 ## 3.3.1 - 2027-01-01
 
 - Dependencies updated (`4631235`, `463f2ee`)

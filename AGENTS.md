@@ -26,8 +26,8 @@ Run the host tests, clippy and both firmware builds before a commit that changes
 
 ## Dependencies
 
-Use the latest published versions, except `libc`: see the comment in `Cargo.toml`. After changing ESP-IDF components, delete
-`components_esp32*.lock` and touch `sdkconfig.defaults`.
+Use the latest published versions. After changing ESP-IDF components, delete `components_esp32*.lock` and touch
+`sdkconfig.defaults`.
 
 ## Commits
 
