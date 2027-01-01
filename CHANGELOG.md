@@ -7,7 +7,9 @@ Dependencies were updated almost daily, in some 730 commits that are not listed.
 
 ## Unreleased
 
-- Dependencies updated (`4631235`)
+## 3.3.1 - 2027-01-01
+
+- Dependencies updated (`4631235`, `463f2ee`)
 
 ## 3.3.0 - 2026-12-30
 
